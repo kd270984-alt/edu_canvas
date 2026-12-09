@@ -1,0 +1,27 @@
+{
+ "id": "night",
+ "title": "Ночная смена",
+ "dark": true,
+ "shape": "round",
+ "link": "curve",
+ "grid": "dots",
+ "motion": "lively",
+ "colors": {
+  "bg": "#14161a",
+  "surface": "#1d2026",
+  "text": "#f1f2ec",
+  "muted": "#9aa0a8",
+  "line": "#343943",
+  "accent": "#c5ee0d",
+  "run": "#c5ee0d",
+  "idle": "#7d8796",
+  "ask": "#d38ab4",
+  "err": "#ef7a63",
+  "off": "#4c525c",
+  "a": "#252b1c",
+  "b": "#1f2630",
+  "c": "#2e2129",
+  "d": "#2c281e",
+  "e": "#1c2b29"
+ }
+}

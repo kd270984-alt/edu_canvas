@@ -1,0 +1,27 @@
+{
+ "id": "paper",
+ "title": "Бумага",
+ "dark": false,
+ "shape": "hex",
+ "link": "line",
+ "grid": "none",
+ "motion": "calm",
+ "colors": {
+  "bg": "#faf6ec",
+  "surface": "#fffdf7",
+  "text": "#2b2621",
+  "muted": "#776d60",
+  "line": "#dfd5c2",
+  "accent": "#9a6b3f",
+  "run": "#5d8a66",
+  "idle": "#9b8f7f",
+  "ask": "#b4637a",
+  "err": "#b5503a",
+  "off": "#c4b9a6",
+  "a": "#f0ead6",
+  "b": "#e7ebe4",
+  "c": "#f3e3de",
+  "d": "#e9e4f0",
+  "e": "#e3ecec"
+ }
+}

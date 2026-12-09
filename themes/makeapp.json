@@ -1,0 +1,27 @@
+{
+ "id": "makeapp",
+ "title": "MakeApp светлая",
+ "dark": false,
+ "shape": "round",
+ "link": "curve",
+ "grid": "dots",
+ "motion": "calm",
+ "colors": {
+  "bg": "#f4f5ef",
+  "surface": "#ffffff",
+  "text": "#141414",
+  "muted": "#62665e",
+  "line": "#d9dbd2",
+  "accent": "#8fb400",
+  "run": "#b4cb2e",
+  "idle": "#8793a3",
+  "ask": "#b0668f",
+  "err": "#c9563f",
+  "off": "#b9bcb3",
+  "a": "#e9eed2",
+  "b": "#e6e9ee",
+  "c": "#f1e1ea",
+  "d": "#efe7d6",
+  "e": "#e3edea"
+ }
+}

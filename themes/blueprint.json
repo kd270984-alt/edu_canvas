@@ -1,0 +1,27 @@
+{
+ "id": "blueprint",
+ "title": "Чертёж",
+ "dark": true,
+ "shape": "square",
+ "link": "step",
+ "grid": "lines",
+ "motion": "none",
+ "colors": {
+  "bg": "#123a5c",
+  "surface": "#17466e",
+  "text": "#f3f8fc",
+  "muted": "#b3cbe0",
+  "line": "#4b7ba3",
+  "accent": "#ffd166",
+  "run": "#8ce99a",
+  "idle": "#a9c5dc",
+  "ask": "#ffd166",
+  "err": "#ff8f7a",
+  "off": "#6d8ea9",
+  "a": "#1a4d78",
+  "b": "#174a6b",
+  "c": "#24456f",
+  "d": "#1c4f66",
+  "e": "#1b4170"
+ }
+}
