@@ -24,6 +24,8 @@ export function lastBackup(dir) {
 export class Host {
   constructor({ backupDir = '' } = {}) { this.backupDir = backupDir; this.hist = []; this.cpu = null; cpuPercent(); this.timer = setInterval(() => this.tick(), 5000); this.timer.unref?.(); }
   tick() { this.cpu = cpuPercent(); const m = memory(); this.hist.push({ t: Date.now(), cpu: this.cpu ?? 0, mem: Math.round((100 * m.used) / m.total) }); if (this.hist.length > 360) this.hist.shift(); }
+  // Лёгкий замер для шапки «CRM»: только процессор и память этого сервера, без Paperclip и других серверов
+  now() { return { cpu: this.cpu, cores: os.cpus().length, mem: memory() }; }
   async view(pc) {
     let health = null; try { health = await pc.health(); } catch { /* не отвечает */ }
     return { host: os.hostname(), os: `${os.type()} ${os.release()}`, cores: os.cpus().length, uptime: Math.round(os.uptime()), load: os.loadavg().map((x) => Math.round(x * 100) / 100), cpu: this.cpu, mem: memory(), disk: disk('/'), hist: this.hist.slice(-180),

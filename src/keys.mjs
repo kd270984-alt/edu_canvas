@@ -2,6 +2,7 @@
 // сам раскладывает это на ключ, адрес и способ подключения и тут же проверяет у сервиса — без агентов и без нейросети.
 // Значение ключа живёт только в этом запросе: дальше оно уходит в сейф Paperclip, обратно его не отдаёт никто.
 import crypto from 'node:crypto';
+import { buildUrl, authHeaders } from '../bin/canvas-api-mcp.mjs';
 import { parseKey as mailKey, server as mailServer, smtp, login as smtpLogin, explain as mailExplain } from '../bin/canvas-mail-mcp.mjs';
 
 export const KINDS = {
@@ -13,6 +14,11 @@ export const KINDS = {
   other: { title: 'Другой сервис' },
 };
 
+// Вид ключа по имени: сначала встроенный, потом своя форма из папки доработок (custom — реестр Custom). Нет такого — undefined
+export function kindOf(id, custom) {
+  if (KINDS[id]) return KINDS[id]; const d = custom?.key?.(id); if (!d) return undefined;
+  return { title: d.title, key: d.key, auth: d.auth, url: d.url, perMinute: d.perMinute, custom: true, def: d };
+}
 const T = (v, n = 4000) => String(v ?? '').trim().slice(0, n);
 const httpsUrl = (s, Bad, what) => {
   let u; try { u = new URL(/^[a-z]+:\/\//i.test(s) ? s : 'https://' + s); } catch { throw new Bad(`${what}: нужен адрес вида https://…`); }
@@ -29,8 +35,9 @@ export const LOST = {
 };
 
 // Разобрать то, что вставил ученик. Возвращает значение для сейфа, адрес и способ для подключения агентов, ссылку для кнопки «Открыть».
-export function parse(kind, b, Bad) {
-  const K = KINDS[kind]; if (!K) throw new Bad('Выберите сервис');
+export function parse(kind, b, Bad, custom) {
+  const K = kindOf(kind, custom); if (!K) throw new Bad('Выберите сервис');
+  if (K.custom) return parseCustom(K.def, b, Bad);
   if (kind === 'google') {
     let j; try { j = JSON.parse(T(b.json, 20000)); } catch { throw new Bad('Это не файл служебного аккаунта Google: выберите JSON-файл, который скачался из Google Cloud (Keys → Add key → JSON)'); }
     if (j?.type !== 'service_account' || !j.client_email || !j.private_key) throw new Bad('В файле нет ключа служебного аккаунта (нужны "type": "service_account", client_email и private_key). Если потеряли файл — ниже, как сделать новый');
@@ -70,6 +77,25 @@ export function parse(kind, b, Bad) {
   return { value, url: '', link, info: '' };
 }
 
+// Своя форма из папки доработок: то, что вставил ученик, → значение для сейфа, адрес и ссылка (правила — в docs/DEV.md)
+function parseCustom(D, b, Bad) {
+  const nm = (x, d) => x?.label || d; let url = D.url, link = D.link || '', info = '', value;
+  if (D.site) {
+    const raw = T(b.site, 300), L = nm(D.site, 'Адрес аккаунта'); if (!raw) throw new Bad(`Вставьте: ${L}`);
+    let host; if (/^[a-z0-9-]+$/i.test(raw)) host = `${raw}.${D.site.domains[0]}`.toLowerCase(); else { try { host = new URL(/^[a-z]+:\/\//i.test(raw) ? raw : 'https://' + raw).hostname.toLowerCase(); } catch { throw new Bad(`${L}: нужен адрес вида https://company.${D.site.domains[0]}`); } }
+    if (!D.site.domains.some((d) => host === d || host.endsWith('.' + d))) throw new Bad(`${L}: адрес должен быть на ${D.site.domains.join(' или ')} (как в браузере, когда вы в сервисе)`);
+    url = url.replace('{site}', host); link = link.replace('{site}', host); info = host;
+  }
+  if (D.auth === 'basic') {
+    const login = T(b.login, 200), pass = String(b.password ?? ''); if (!login || !pass) throw new Bad(`Нужны: ${nm(D.login, 'логин')} и ${nm(D.password, 'пароль')}`);
+    if (login.includes(':')) throw new Bad('В логине не должно быть двоеточия'); value = `${login}:${pass}`; info ||= login;
+  } else {
+    const L = nm(D.token, 'ключ'); value = T(b.token, 8000).replace(D.auth === 'bearer' ? /^Bearer\s+/i : /^$/, '').replace(/\s+/g, '');
+    if (value.length < (D.auth === 'bearer' ? 1 : 8)) throw new Bad(`Вставьте ${L} целиком`);
+  }
+  return { value, url, link, info };
+}
+
 // --- проверка у сервиса: ok — работает; text — что сказать ученику простыми словами ---
 const TIMEOUT = 12000;
 async function get(url, headers = {}) {
@@ -85,8 +111,20 @@ export async function googleToken(sa, scope = 'https://www.googleapis.com/auth/s
   const r = await fetch('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: `${head}.${claim}.${sig}` }), signal: AbortSignal.timeout(TIMEOUT) });
   const j = await r.json().catch(() => ({})); return j.access_token ? { token: j.access_token } : { error: j.error || 'http_' + r.status, text: j.error_description || '' };
 }
-export async function check(kind, p) {
+// Проверка своей формы: один GET только на чтение; адрес и ключ в текст ответа не попадают
+async function checkCustom(D, p) {
+  const C = D.check; if (!C) return { ok: null, text: 'Холст не знает, как проверить этот сервис: проверит нейросеть, когда подключит агента' };
+  const u = buildUrl(new URL(p.url), C.path, C.query, D.auth, p.value), r = await fetch(u, { headers: { Accept: 'application/json', ...authHeaders(D.auth, p.value) }, redirect: 'manual', signal: AbortSignal.timeout(TIMEOUT) });
+  await r.text().catch(() => ''); const s = r.status;
+  if (s >= 200 && s < 300) return { ok: true, text: C.ok || `«${D.title}» принял ключ` };
+  if (s === 401 || s === 403) return { ok: false, text: `«${D.title}» не принял ключ: скопирован не целиком, устарел или без прав.${D.lost?.length ? ' ' + D.lost.join(' ') : ''}` };
+  if (s === 404 || (s >= 300 && s < 400)) return { ok: false, text: `По этому адресу нет «${D.title}»: проверьте адрес` };
+  if (s === 429) return { ok: false, text: 'Сервис просит подождать — проверьте через минуту' };
+  return { ok: false, text: `«${D.title}» ответил ${s}: попробуйте через минуту` };
+}
+export async function check(kind, p, custom) {
   try {
+    const K = KINDS[kind] ? null : kindOf(kind, custom); if (K?.custom) return await checkCustom(K.def, p);
     if (kind === 'google') {
       const sa = JSON.parse(p.value), t = await googleToken(sa);
       if (!t.token) return { ok: false, text: `Google не принял ключ: файл испорчен или ключ удалён в Google Cloud. ${LOST.google}` };

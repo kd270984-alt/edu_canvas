@@ -14,6 +14,8 @@ case "$NODE" in /root/*|/home/*) echo "node лежит в домашней па�
 [ "$(stat -c %U "$NODE")" = root ] || { echo "владелец $NODE не root — исправьте: chown root:root $NODE"; exit 1; }
 # PDF из ответов сервисов агент читает текстом: pdftotext из poppler-utils
 command -v pdftotext >/dev/null || { DEBIAN_FRONTEND=noninteractive apt-get install -y -qq poppler-utils >/dev/null 2>&1 || { apt-get update -qq >/dev/null 2>&1 && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq poppler-utils >/dev/null 2>&1; } || echo "не удалось поставить poppler-utils: PDF из ответов сервисов агент не прочитает"; }
+# Папка доработок ведётся в git: каждая правка записывается, любую можно откатить
+command -v git >/dev/null || { DEBIAN_FRONTEND=noninteractive apt-get install -y -qq git >/dev/null 2>&1 || { apt-get update -qq >/dev/null 2>&1 && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq git >/dev/null 2>&1; } || echo "не удалось поставить git: папка доработок будет без истории правок"; }
 # Датчик других серверов на «Сервере»: холст ходит к ним по SSH своим ключом (ssh и ssh-keygen из openssh-client)
 command -v ssh-keygen >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get install -y -qq openssh-client >/dev/null 2>&1 || echo "нет openssh-client: другие серверы на «Сервере» не будут видны"
 # Изоляция агентов — Paperclip Runner. Paperclip 2026.11 при запуске узнаёт glibc с пределом 1 с, пока грузит свои модули;
@@ -34,12 +36,29 @@ if [ -n "$PCU" ] && [ "$PCU" != root ]; then
   else echo "Paperclip работает не службой пользователя $PCU — подсказку для Runner не ставлю; canvas check покажет, есть ли Runner"; fi
 fi
 id canvas >/dev/null 2>&1 || useradd --system --home-dir /var/lib/agents-canvas --shell /usr/sbin/nologin canvas
-install -d -o root -g root -m 755 /opt/agents-canvas
 install -d -o canvas -g canvas -m 700 /var/lib/agents-canvas
 NEW=$(mktemp -d /opt/agents-canvas.new.XXXXXX)
-mkdir -p "$NEW/docs"; cp -R "$SRC/src" "$SRC/web" "$SRC/themes" "$SRC/bin" "$SRC/package.json" "$SRC/release.json" "$NEW/"; cp "$SRC/docs/BUILDER.md" "$NEW/docs/"
+mkdir -p "$NEW/docs"; cp -R "$SRC/src" "$SRC/web" "$SRC/themes" "$SRC/bin" "$SRC/examples" "$SRC/package.json" "$SRC/release.json" "$NEW/"; cp "$SRC/docs/BUILDER.md" "$SRC/docs/DEV.md" "$NEW/docs/"
 chown -R root:root "$NEW"; chmod -R u=rwX,go=rX "$NEW"; chmod 755 "$NEW/bin/canvas.mjs"
-PREV=/opt/agents-canvas.prev-$(date +%Y%m%d-%H%M%S); mv /opt/agents-canvas "$PREV"; mv "$NEW" /opt/agents-canvas
+# Прежний код — в prev (для отката); пустую папку (первая установка) prev не делаем: откат в пустоту ломает canvas
+if [ -d /opt/agents-canvas ] && [ -z "$(ls -A /opt/agents-canvas)" ]; then rmdir /opt/agents-canvas
+elif [ -e /opt/agents-canvas ]; then PREV=/opt/agents-canvas.prev-$(date +%Y%m%d-%H%M%S); mv /opt/agents-canvas "$PREV"; fi
+mv "$NEW" /opt/agents-canvas
+# Папка доработок: создаётся один раз, при обновлении её содержимое не трогается. Холст читает её при запуске и никогда в неё не пишет.
+CUSTOM=/opt/agents-canvas-custom
+if [ ! -d "$CUSTOM" ]; then
+  install -d -o root -g root -m 755 "$CUSTOM" "$CUSTOM/keys" "$CUSTOM/agents" "$CUSTOM/sections"
+  install -o root -g root -m 644 "$SRC/deploy/custom-README.md" "$CUSTOM/README.md"
+  for d in keys agents sections; do : > "$CUSTOM/$d/.keep"; done
+  if command -v git >/dev/null; then
+    git -C "$CUSTOM" init -q && git -C "$CUSTOM" config user.name "Доработки холста" && git -C "$CUSTOM" config user.email canvas@example.com \
+      && git -C "$CUSTOM" add -A && git -C "$CUSTOM" commit -qm "Папка доработок: начало" || echo "git в папке доработок не настроился — canvas custom check подскажет"
+  fi
+elif [ ! -d "$CUSTOM/.git" ] && command -v git >/dev/null; then
+  git -C "$CUSTOM" init -q && git -C "$CUSTOM" config user.name "Доработки холста" && git -C "$CUSTOM" config user.email canvas@example.com \
+    && git -C "$CUSTOM" add -A && git -C "$CUSTOM" commit -qm "начало записи" || echo "git в папке доработок не настроился"
+fi
+echo "папка доработок: $CUSTOM (правила — canvas guide dev)"
 # Команда для нейросети-строителя. Ключ строителя читает только root (файл холста 0600), поэтому она работает от root.
 ln -sfn /opt/agents-canvas/bin/canvas.mjs /usr/local/bin/canvas
 [ -z "$KEY" ] || { install -o canvas -g canvas -m 600 "$KEY" /var/lib/agents-canvas/paperclip.key; echo "ключ Paperclip скопирован в холст; исходный файл $KEY больше не нужен — удалите его"; }

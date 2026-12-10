@@ -5,7 +5,7 @@ import { verify } from './release.mjs';
 const NAME = { openai: 'ChatGPT', anthropic: 'Claude' };
 export const pname = (p) => NAME[p] || p || 'нейросеть';
 
-export async function runCheck({ engine, host, pc, servers, connector, root, store }) {
+export async function runCheck({ engine, host, pc, servers, connector, root, store, custom }) {
   const out = [], add = (level, what, fix = '') => out.push({ level, what, fix });
   // 1. Paperclip и вход
   let health = null; try { health = await pc.health(); } catch { /* не отвечает */ }
@@ -18,7 +18,7 @@ export async function runCheck({ engine, host, pc, servers, connector, root, sto
   const live = engine.view(); let ai = null; try { ai = await pc.aiConnections(); } catch { /* старый Paperclip */ }
   if (ai) {
     const on = ai.filter((c) => c.status === 'connected');
-    if (!on.length) add('bad', 'Нейросеть агентов не подключена', 'ученик: кнопка «Подключить ChatGPT» в карточке агента');
+    if (!on.length) add('bad', 'Нейросеть агентов не подключена', 'ученик: Холст → «Сейф» → «Вход в ChatGPT» → «Подключить ChatGPT»');
     for (const c of ai.filter((x) => x.status !== 'connected')) add('warn', `Подписка «${c.name || pname(c.provider)}»: ${c.status}`, 'ученик переподключает её кнопкой «Подключить ChatGPT»');
     for (const p of new Set(on.filter((c) => c.usageProbeSupported).map((c) => c.provider))) add(live.quota.some((q) => q.provider === p) ? 'ok' : 'warn', live.quota.some((q) => q.provider === p) ? `Банка лимита ${pname(p)} на «Сервере» есть` : `Лимит ${pname(p)} пока не читается — банки нет`, live.quota.some((q) => q.provider === p) ? '' : 'Paperclip обновляет лимит раз в минуту; не появится за 5 минут — переподключить подписку');
   }
@@ -38,8 +38,18 @@ export async function runCheck({ engine, host, pc, servers, connector, root, sto
   // 5. Код холста против выпуска
   const v = verify(root);
   if (v.missing) add('warn', 'Нет отпечатка выпуска (release.json): правки кода не видны', 'поставить холст заново из выпуска');
-  else if (v.changed.length || v.added.length || v.gone.length) add('warn', `Код холста ${v.version} изменён вручную: ${[...v.changed, ...v.added.map((f) => f + ' (новый)'), ...v.gone.map((f) => f + ' (удалён)')].slice(0, 8).join(', ')}${v.changed.length + v.added.length + v.gone.length > 8 ? ' …' : ''}`, 'правки — на ответственности ученика: обновление холста их сотрёт; правила этой версии могут не описывать изменённое');
+  else if (v.changed.length || v.added.length || v.gone.length) add('warn', `Код холста ${v.version} изменён вручную: ${[...v.changed, ...v.added.map((f) => f + ' (новый)'), ...v.gone.map((f) => f + ' (удалён)')].slice(0, 8).join(', ')}${v.changed.length + v.added.length + v.gone.length > 8 ? ' …' : ''}`, 'правки — на ответственности ученика: обновление холста их сотрёт; правила этой версии могут не описывать изменённое. Свои доработки — в папке доработок (canvas guide dev): обновление холста её не трогает');
   else add('ok', `Код холста совпадает с выпуском ${v.version}`);
+  // 6. Папка доработок (нет customDir — строки нет вовсе)
+  if (custom?.enabled) {
+    const R = custom.fresh(), n = `форм Сейфа ${R.keys.length}, образцов ${R.templates.length}, разделов ${R.sections.length}`;
+    if (!R.exists) add('warn', 'Папки доработок нет', 'поставьте холст заново (install.sh создаёт её); правила — canvas guide dev');
+    else if (!R.items.length) add('ok', 'Папка доработок пуста (canvas guide dev — как дорабатывать)');
+    else add('ok', `Доработки: ${n}`);
+    for (const x of R.items.filter((y) => y.level !== 'ok')) add('warn', `Доработки: ${x.file ? x.file + ': ' : ''}${x.what}`, 'canvas custom check');
+    if (custom.stale(R)) add('warn', 'Холст работает со старыми файлами доработок', 'systemctl restart agents-canvas');
+    const st = store?.recordStats?.(); for (const [id, v] of Object.entries(st?.sections || {})) if (!R.sections.some((x) => x.id === id)) add('warn', `Записи раздела «${id}» (${v.n}) сохранены, а раздела нет — он не показан`, 'canvas custom check');
+  }
   return { version: v.version, items: out };
 }
 export const budget = (store) => { const n = +store.meta('budget') || 0; return n > 0 ? n : 0; }; // долларов в месяц, только для банки

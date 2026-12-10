@@ -1,7 +1,7 @@
 // Раздел «CRM»: доска с колонками. Лиды (компании) идут по колонкам слева направо: агенты проверяют, анализируют и пишут письмо,
 // человек читает и жмёт «Отправить», ответ клиента холст находит в почте сам. Письмо в демо-режиме уходит на адрес ученика.
 // Всё, что пришло от агентов и из писем, показываем только как текст (esc), никогда как разметку.
-import { $, $$, h, esc, ico, api, toast, modal, form, ask, when, ago } from '/ui.js';
+import { miniServer } from '/miniserver.js'; import { $, $$, h, esc, ico, api, toast, modal, form, ask, when, ago } from '/ui.js';
 
 const AGENT_STAGES = ['check', 'analysis', 'letter'];
 const SUB = { new: 'добавляете вы или нейросеть', approve: 'читаете и отправляете вы', wait: 'холст сам смотрит почту', replied: 'клиент написал в ответ', rejected: 'проверка остановила' };
@@ -10,7 +10,7 @@ const BLOCKS = [['check', 'Итоги проверки'], ['analysis', 'Анал
 const fixSite = (s) => { s = String(s || '').trim(); return s && !/^https?:\/\//i.test(s) ? 'https://' + s : s; };
 
 export function crmView(root, app) {
-  const el = h(`<section class="page crm"><div class="phead"><h1>CRM</h1><span class="sp"></span><button data-add>${ico('plus', 18)} Лид</button><button class="primary" data-start>${ico('play', 16)} Запустить новые</button><button data-replies>${ico('mail', 18)} Проверить ответы</button><button data-cfg>${ico('gear', 18)} Настройки</button></div><div class="crm-top"></div><div class="crm-board"><p class="hint">Открываю доску…</p></div></section>`); root.append(el);
+  const el = h(`<section class="page crm"><div class="phead"><h1>CRM</h1><span class="mini-box"></span><span class="sp"></span><button data-add>${ico('plus', 18)} Лид</button><button data-find aria-label="Найти 1 компанию">${ico('search', 18)} Найти 1 компанию</button><button class="primary" data-start>${ico('play', 16)} Запустить новые</button><button data-replies>${ico('mail', 18)} Проверить ответы</button><button data-cfg>${ico('gear', 18)} Настройки</button></div><p class="crm-find crm-st" hidden></p><div class="crm-top"></div><div class="crm-board"><p class="hint">Открываю доску…</p></div></section>`); root.append(el); const mini = miniServer($('.mini-box', el), () => app.go('server'));
   let d = null, sig = '', last = 0, timer = null, loading = false, again = false, closed = false, cur = null;
   const lead = (id) => d?.leads.find((x) => x.id === id);
   const addr = () => d?.mail?.address || '';
@@ -32,6 +32,10 @@ export function crmView(root, app) {
     const m = d.mail || {}, a = addr(), n = d.leads.filter((l) => l.stage === 'new').length;
     $('.crm-top', el).innerHTML = `<p class="hint lead">${a ? `Демо: письма уходят на ваш адрес <b>${esc(a)}</b>, а не компаниям. Ответьте на такое письмо из своей почты — карточка перейдёт в «Ответили».` : 'Демо: письма уходят не компаниям, а на ваш адрес. Положите почту в Сейф кнопкой «Подключить почту».'}</p>${m.why ? `<div class="howbox warn"><p>${esc(m.why)}</p></div>` : ''}${m.lastError && d.leads.some((l) => l.stage === 'wait') ? `<div class="crm-warn"><b>Не получилось с почтой.</b> ${esc(m.lastError)}</div>` : ''}${d.leads.length ? '' : '<div class="howbox"><p><b>Пока ни одной карточки.</b> Нажмите «+ Лид» или скажите своей нейросети: «Добавь в CRM пять настоящих компаний». Потом — «Запустить новые».</p><p class="hint">Карточка идёт слева направо: агенты проверяют компанию, разбирают её и пишут письмо; вы читаете и отправляете; холст ждёт ответ.</p></div>'}`;
     const s = $('[data-start]', el), r = $('[data-replies]', el);
+    const F = d.find || {}, fb = $('[data-find]', el), going = F.state === 'run' || F.state === 'ask';
+    fb.disabled = going || !d.finder || !!fb.dataset.busy; fb.title = going ? 'Поиск уже идёт' : d.finder ? 'Агент найдёт в интернете одну новую компанию, и она сама пройдёт до «На согласовании»' : 'Выберите агента поиска в «Настройках»: нужен агент с поиском в интернете';
+    const fl = $('.crm-find', el); fl.hidden = !(F.state || F.note); fl.className = 'crm-find crm-st ' + ((F.state === 'run' && !F.note) || F.ok ? 'run' : 'warn');
+    fl.innerHTML = F.state === 'run' && !F.note ? `<span class="crm-dot"></span>${esc(F.agent || 'Поисковик')} ищет компанию…${F.key ? ' (задача ' + esc(F.key) + ')' : ''}` : F.note ? esc((F.agent ? F.agent + ': ' : '') + F.note) + (F.key && !/задач/.test(F.note) ? ' (' + esc(F.key) + ')' : '') : '';
     s.disabled = !n || !!s.dataset.busy; s.title = n ? `Перенести новые лиды (${n}) на проверку` : 'Новых лидов нет'; s.lastChild.textContent = n ? ` Запустить новые · ${n}` : ' Запустить новые';
     r.disabled = !m.canRead || !!r.dataset.busy; r.title = m.canRead ? 'Заглянуть в почту: нет ли ответов' : m.why || 'Почта не подключена';
   };
@@ -126,9 +130,9 @@ export function crmView(root, app) {
     const M = A.flatMap((a) => (C.item(a.id)?.node?.connections || []).filter((c) => c.auth === 'smtp').map((c) => ({ agentId: a.id, service: c.service || '', label: `${a.name} · ${c.service || 'почта'}` })));
     let mi = S.mail ? M.findIndex((x) => x.agentId === S.mail.agentId && x.service === (S.mail.service || '')) : -1; if (S.mail && mi < 0) mi = M.findIndex((x) => x.agentId === S.mail.agentId);
     const pick = (k, t, hint) => `<label>${t}${hint ? ` <small>${hint}</small>` : ''}<select name="ag_${k}"><option value="">— нет —</option>${A.map((a) => `<option value="${esc(a.id)}" ${S.agents?.[k] === a.id ? 'selected' : ''}>${esc(a.name)}${a.title ? ' · ' + esc(a.title) : ''}${a.state === 'off' ? ' (выключен)' : ''}</option>`).join('')}</select></label>`;
-    const f = h(`<form><p class="hint">Каждой «рабочей» колонке нужен свой агент: холст сам ставит ему задачу, когда карточка приходит в колонку. ${A.length ? '' : 'На холсте пока нет настоящих агентов — попросите нейросеть построить их.'}</p>${pick('check', stageTitle('check'), 'проверяет, что это не подделка')}${pick('analysis', stageTitle('analysis'), 'разбирает компанию')}${pick('letter', stageTitle('letter'), 'пишет первое письмо')}<label>Почта для писем и ответов <small>чьё подключение отправляет и читает</small><select name="mail"><option value="">автоматически</option>${S.mail && mi < 0 ? '<option value="keep" selected>как сейчас выбрано</option>' : ''}${M.map((x, i) => `<option value="${i}" ${i === mi ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}</select></label><p class="hint">${d.mail?.address ? `Демо-письма приходят на вашу почту: <b>${esc(d.mail.address)}</b>.` : 'Адрес почты пока неизвестен: положите почту в Сейф кнопкой «Подключить почту».'} Компаниям в демо-режиме ничего не уходит.</p><div class="row end"><button type="submit" class="primary">Сохранить</button></div></form>`), m = modal('Настройки CRM', f, { wide: true });
+    const f = h(`<form><p class="hint">Каждой «рабочей» колонке нужен свой агент: холст сам ставит ему задачу, когда карточка приходит в колонку. ${A.length ? '' : 'На холсте пока нет настоящих агентов — попросите нейросеть построить их.'}</p>${pick('check', stageTitle('check'), 'проверяет, что это не подделка')}${pick('analysis', stageTitle('analysis'), 'разбирает компанию')}${pick('letter', stageTitle('letter'), 'пишет первое письмо')}<label>Поиск компаний — агент <small>кнопка «Найти 1 компанию»; нужен поиск в интернете</small><select name="finder"><option value="">автоматически${d.finder && !S.finder ? ' (' + esc(d.finder.name) + ')' : ''}</option>${A.map((a) => `<option value="${esc(a.id)}" ${S.finder === a.id ? 'selected' : ''}>${esc(a.name)}${a.title ? ' · ' + esc(a.title) : ''}${a.search ? '' : ' (без поиска)'}${a.state === 'off' ? ' (выключен)' : ''}</option>`).join('')}</select></label><label>Почта для писем и ответов <small>чьё подключение отправляет и читает</small><select name="mail"><option value="">автоматически</option>${S.mail && mi < 0 ? '<option value="keep" selected>как сейчас выбрано</option>' : ''}${M.map((x, i) => `<option value="${i}" ${i === mi ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}</select></label><p class="hint">${d.mail?.address ? `Демо-письма приходят на вашу почту: <b>${esc(d.mail.address)}</b>.` : 'Адрес почты пока неизвестен: положите почту в Сейф кнопкой «Подключить почту».'} Компаниям в демо-режиме ничего не уходит.</p><div class="row end"><button type="submit" class="primary">Сохранить</button></div></form>`), m = modal('Настройки CRM', f, { wide: true });
     form(f, async (v) => {
-      const body = { agents: { check: v.ag_check || null, analysis: v.ag_analysis || null, letter: v.ag_letter || null } };
+      const body = { agents: { check: v.ag_check || null, analysis: v.ag_analysis || null, letter: v.ag_letter || null }, finder: v.finder || null };
       if (v.mail !== 'keep') body.mail = v.mail === '' ? null : { agentId: M[Number(v.mail)].agentId, service: M[Number(v.mail)].service };
       set(await api('PUT', '/crm/settings', body)); m.close(); toast('Настройки сохранены');
     });
@@ -137,9 +141,10 @@ export function crmView(root, app) {
   // ---- кнопки шапки
   const run = (b, fn) => async () => { b.disabled = true; b.dataset.busy = '1'; try { await fn(); } catch (e) { fail(e); } finally { delete b.dataset.busy; b.disabled = false; if (d) top(); } };
   $('[data-add]', el).onclick = addLead; $('[data-cfg]', el).onclick = settings;
+  const bf = $('[data-find]', el); bf.onclick = run(bf, async () => { const r = await api('POST', '/crm/find', {}); if (d) d.find = r; toast('Агент ищет компанию'); load(); }); // d.find сразу: кнопка не мигнёт доступной до загрузки
   const bs = $('[data-start]', el), br = $('[data-replies]', el);
   bs.onclick = run(bs, async () => { const r = await api('POST', '/crm/start', {}); toast(r.moved ? `Запущено лидов: ${r.moved}` : 'Новых лидов нет'); load(); });
   br.onclick = run(br, async () => { const r = await api('POST', '/crm/replies', {}); toast(r.found ? `Новых ответов: ${r.found}` : 'Новых ответов пока нет'); load(); });
   load(); const poll = setInterval(() => { if (!document.hidden) kick(); }, 6000);
-  return { update: kick, close: () => { closed = true; clearInterval(poll); clearTimeout(timer); cur?.m.close(); } };
+  return { update: kick, close: () => { closed = true; clearInterval(poll); clearTimeout(timer); cur?.m.close(); mini.close(); } };
 }

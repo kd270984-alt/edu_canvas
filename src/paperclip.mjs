@@ -104,6 +104,9 @@ export class Paperclip {
   saveInstruction(id, content, base) { return this.call('PUT', '/agents/' + encodeURIComponent(id) + '/instructions-bundle/file', { path: 'AGENTS.md', content, baseRevisionId: base ?? null }); }
   agent(id) { return this.call('GET', '/agents/' + encodeURIComponent(id)); }
   issue(id) { return this.call('GET', '/issues/' + encodeURIComponent(id)); }
+  // Вопросы агента человеку («взаимодействия» задачи); ответ — формат в src/ask.mjs
+  async interactions(id) { return this.list(await this.call('GET', '/issues/' + encodeURIComponent(id) + '/interactions')); }
+  respond(id, interactionId, body) { return this.call('POST', '/issues/' + encodeURIComponent(id) + '/interactions/' + encodeURIComponent(interactionId) + '/respond', body); }
   async comments(id) { return this.list(await this.call('GET', '/issues/' + encodeURIComponent(id) + '/comments')); }
 
   // --- сейф: ключи лежат в хранилище Paperclip (зашифрованы ключом сервера); холст значения не хранит и не отдаёт ---

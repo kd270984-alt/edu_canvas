@@ -8,7 +8,7 @@
 // До этого агент только читает. Разрешил — холст пересобирает подключение с записью; запретил — обратно на чтение.
 import path from 'node:path'; import crypto from 'node:crypto'; import { fileURLToPath } from 'node:url';
 import { toolDef, rate, RATE } from '../bin/canvas-api-mcp.mjs'; import { toolDefs as mailTools, MAIL_RATE } from '../bin/canvas-mail-mcp.mjs';
-import { KINDS } from './keys.mjs';
+import { kindOf } from './keys.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const MODULE = process.env.CANVAS_MCP_PATH || path.join(ROOT, 'bin', 'canvas-api-mcp.mjs');
@@ -45,7 +45,7 @@ export function tidy(text, ok, sheets) {
   return text;
 }
 export class Connector {
-  constructor({ store, pc, engine }) { this.store = store; this.pc = pc; this.engine = engine; }
+  constructor({ store, pc, engine, custom = null }) { this.store = store; this.pc = pc; this.engine = engine; this.custom = custom; }
   agentName(id) { return this.engine.view().agents.find((a) => a.id === id)?.name || 'агент'; }
   list(agentId) { return this.store.node(agentId)?.connections || []; }
   save(agentId, list) { this.store.saveNode({ agent_id: agentId, connections: list }); }
@@ -53,7 +53,7 @@ export class Connector {
   // Подключить или заменить подключение агента к сервису (по названию сервиса)
   async connect(agentId, raw, Bad, who = 'нейросеть') {
     // Ключ положен через форму сервиса — холст уже знает адрес и способ: нейросети их можно не писать
-    const m = raw.key ? this.store.one('select * from keymeta where key=?', String(raw.key).trim()) : null, K = m && KINDS[m.kind];
+    const m = raw.key ? this.store.one('select * from keymeta where key=?', String(raw.key).trim()) : null, K = m && kindOf(m.kind, this.custom);
     if (K?.auth) raw = { ...raw, url: raw.url || m.url, auth: raw.auth || K.auth, perMinute: raw.perMinute ?? K.perMinute };
     const spec = cleanSpec(raw, Bad), name = this.agentName(agentId), list = this.list(agentId), old = list.find((c) => c.service === spec.service);
     const secret = spec.key ? (await this.pc.secrets()).find((s) => s.key === spec.key) : null;

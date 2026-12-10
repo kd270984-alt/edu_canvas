@@ -1,5 +1,5 @@
 // Остальные разделы: список агентов, журнал, сервер, оформление.
-import { $, $$, h, esc, ico, api, toast, modal, form, ask, STATE, when, ago, gb, num, money } from '/ui.js'; import { aiLogin } from '/ai.js'; import { addKey, keyForm } from '/keys.js'; import { jarText } from '/jars.js';
+import { $, $$, h, esc, ico, api, toast, modal, form, ask, STATE, when, ago, gb, num, money } from '/ui.js'; import { gauge, LV, LVN, SAY, nextId, pct as pc, clamp, aim, cpuInfo, ramInfo } from '/gauges.js'; import { aiLogin } from '/ai.js'; import { addKey, keyForm } from '/keys.js'; import { jarText } from '/jars.js';
 export function agentsView(root, app) {
   const el = h('<section class="page"><div class="phead"><h1>Агенты</h1><span class="hint"></span></div><div class="tw"></div></section>'); root.append(el);
   const draw = () => {
@@ -52,21 +52,8 @@ export function journalView(root) {
 }
 // Сервер: шкалы (процессор, оперативная память) и банки (диск, лимит подписки) в одном стиле, службы, график за 15 минут.
 // Уровни: до 70 % — зелёный, до 90 % — жёлтый, дальше — красный. Картинка строится один раз, дальше двигаются стрелка и уровень.
-const LV = (p) => (p >= 90 ? 2 : p >= 70 ? 1 : 0), LVN = ['ok', 'warn', 'bad'];
-const SAY = { cpu: ['спокойно', 'нагружен', 'на пределе'], ram: ['свободно', 'занята сильно', 'на пределе'], disk: ['места хватает', 'место кончается', 'места почти нет'], quota: ['в норме', 'тратится быстро', 'почти исчерпан'] };
-let gid = 0;
-function gauge() {
-  const id = 'g' + ++gid, R = 84, r = 58, pt = (a, d) => `${(100 + d * Math.cos(a)).toFixed(2)} ${(100 - d * Math.sin(a)).toFixed(2)}`;
-  // Секции по тем же порогам, что и подпись: до 70 % зелёные, 70–90 % жёлтая и оранжевая, дальше красная
-  const B = [0, 0.35, 0.7, 0.8, 0.9, 1], seg = (i) => { const a0 = Math.PI * (1 - B[i]) - 0.022, a1 = Math.PI * (1 - B[i + 1]) + 0.022; return `M${pt(a0, R)}A${R} ${R} 0 0 1 ${pt(a1, R)}L${pt(a1, r)}A${r} ${r} 0 0 0 ${pt(a0, r)}Z`; };
-  return `<svg class="gauge" viewBox="0 0 200 116" aria-hidden="true"><defs><linearGradient id="${id}m" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f3f4f6"/><stop offset=".55" stop-color="#b8bdc3"/><stop offset="1" stop-color="#7b8188"/></linearGradient><radialGradient id="${id}h" cx=".38" cy=".32" r=".75"><stop offset="0" stop-color="#fff"/><stop offset=".55" stop-color="#b9bec4"/><stop offset="1" stop-color="#666c73"/></radialGradient><linearGradient id="${id}s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".5"/><stop offset=".6" stop-color="#fff" stop-opacity="0"/></linearGradient></defs>`
-    + `<path d="M${pt(Math.PI, R + 8)}A${R + 8} ${R + 8} 0 0 1 ${pt(0, R + 8)}" fill="none" stroke="url(#${id}m)" stroke-width="7" stroke-linecap="round"/>`
-    + ['#31b843', '#8fd12f', '#f2c81d', '#f58a1a', '#dc2a26'].map((c, i) => `<path class="seg" data-from="${B[i]}" d="${seg(i)}" fill="${c}"/>`).join('')
-    + `<path d="M${pt(Math.PI, R)}A${R} ${R} 0 0 1 ${pt(0, R)}L${pt(0, r)}A${r} ${r} 0 0 0 ${pt(Math.PI, r)}Z" fill="url(#${id}s)" pointer-events="none"/>`
-    + `<g class="needle"><path d="M100 95.5L20 100l80 4.5z" fill="#3b4047"/></g><circle cx="100" cy="100" r="11" fill="url(#${id}h)" stroke="#5f656c"/><circle class="tip" cx="100" cy="100" r="4"/></svg>`;
-}
 function jar(kind) {
-  const id = 'j' + ++gid, t = jarText(0, kind), tx = (cls, y, w, v) => `<text class="jt ${cls}" x="60" y="${y}" text-anchor="middle" font-weight="700" fill="#fff" stroke="#1d2329" stroke-width="2.4" stroke-linejoin="round" paint-order="stroke" style="font-variant-numeric:tabular-nums"><tspan class="w" x="60" font-size="7.5">${w}</tspan><tspan class="n" x="60" dy="11" font-size="10.5">${v}</tspan></text>`;
+  const id = 'j' + nextId(), t = jarText(0, kind), tx = (cls, y, w, v) => `<text class="jt ${cls}" x="60" y="${y}" text-anchor="middle" font-weight="700" fill="#fff" stroke="#1d2329" stroke-width="2.4" stroke-linejoin="round" paint-order="stroke" style="font-variant-numeric:tabular-nums"><tspan class="w" x="60" font-size="7.5">${w}</tspan><tspan class="n" x="60" dy="11" font-size="10.5">${v}</tspan></text>`;
   return `<svg class="jar" viewBox="0 0 120 146" aria-hidden="true"><defs><linearGradient id="${id}b" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#848a91"/><stop offset=".22" stop-color="#eceef0"/><stop offset=".55" stop-color="#b6bbc1"/><stop offset="1" stop-color="#787e85"/></linearGradient><linearGradient id="${id}g" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#b7c4d1" stop-opacity=".55"/><stop offset=".22" stop-color="#eef2f6" stop-opacity=".25"/><stop offset=".78" stop-color="#e3e9ef" stop-opacity=".2"/><stop offset="1" stop-color="#a9b7c5" stop-opacity=".55"/></linearGradient><linearGradient id="${id}l" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--lv-hi)"/><stop offset=".1" style="stop-color:var(--lv)"/><stop offset="1" style="stop-color:color-mix(in srgb,var(--lv) 72%,#000)"/></linearGradient><clipPath id="${id}c"><rect x="20" y="31" width="80" height="88" rx="13"/></clipPath></defs>`
     + `<rect x="18" y="29" width="84" height="92" rx="15" fill="url(#${id}g)" stroke="#a9afb5" stroke-width="1.5"/>`
     + `<g clip-path="url(#${id}c)"><g class="liq"><path class="wave back" d="M-60 6q15 4 30 0t30 0t30 0t30 0t30 0t30 0t30 0t30 0V150H-60z" style="fill:var(--lv-hi)" opacity=".7"/><path class="wave" d="M-60 6q15-4 30 0t30 0t30 0t30 0t30 0t30 0t30 0t30 0V150H-60z" fill="url(#${id}l)"/></g></g>`
@@ -83,14 +70,12 @@ export function serverView(root) {
   const el = h('<section class="page"><div class="phead"><h1>Сервер</h1></div><div class="sv"><p class="hint">Читаю состояние…</p></div></section>'); root.append(el); let timer, sig = '';
   const line = (H, k) => { if (H.length < 2) return ''; const w = 520, hh = 90; return `<polyline class="g-${k}" points="${H.map((p, i) => `${((i / (H.length - 1)) * w).toFixed(1)},${(hh - (p[k] / 100) * hh).toFixed(1)}`).join(' ')}"/>`; };
   const set = (m, p, val, sub) => {
-    const e = $(`[data-m="${m}"]`, el); if (!e) return; p = Math.max(0, Math.min(100, Math.round(p || 0))); e.className = 'meter lv-' + LVN[LV(p)]; $('.val', e).textContent = val; $('.sub', e).textContent = sub;
-    const n = $('.needle', e); if (n) { n.style.transform = `rotate(${(180 * p) / 100}deg)`; $$('.seg', e).forEach((s) => s.classList.toggle('dim', p / 100 <= +s.dataset.from)); }
+    const e = $(`[data-m="${m}"]`, el); if (!e) return; p = clamp(p); e.className = 'meter lv-' + LVN[LV(p)]; $('.val', e).textContent = val; $('.sub', e).textContent = sub; aim(e, p);
     const q = $('.liq', e); if (q) { const t = jarText(p, e.dataset.k); $('.jt-top .n', e).textContent = t.topNum; $('.jt-low .n', e).textContent = t.lowNum; } if (q) q.style.transform = `translateY(${(25 + (1 - p / 100) * 88).toFixed(1)}px)`;
   };
-  const pc = (u, all) => (all ? Math.round((100 * u) / all) : 0);
   const trio = (k, x) => { // процессор, память, диск одного сервера
-    set(k + 'cpu', x.cpu, x.cpu === null || x.cpu === undefined ? '—' : x.cpu + ' %', x.cpu === null || x.cpu === undefined ? 'меряю…' : `${SAY.cpu[LV(x.cpu)]}${x.cores ? ' · ядер: ' + x.cores : ''}`);
-    if (x.mem) { const r = pc(x.mem.used, x.mem.total); set(k + 'ram', r, r + ' %', `${SAY.ram[LV(r)]} · ${gb(x.mem.used)} из ${gb(x.mem.total)}`); }
+    const c = cpuInfo(x), r = ramInfo(x.mem); set(k + 'cpu', c.p, c.val, c.sub);
+    if (r) set(k + 'ram', r.p, r.val, r.sub);
     if (x.disk) { const d = pc(x.disk.used, x.disk.total); set(k + 'disk', d, d + ' %', `${SAY.disk[LV(d)]} · свободно ${gb(x.disk.total - x.disk.used)}`); }
   };
   const T3 = (k, x) => [[k + 'cpu', 'Процессор', gauge], [k + 'ram', 'Оперативная память', gauge], ...(x.disk ? [[k + 'disk', 'Диск', () => jar('disk')]] : [])];

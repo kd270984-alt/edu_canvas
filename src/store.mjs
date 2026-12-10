@@ -21,6 +21,8 @@ create table if not exists notes(id integer primary key, target text not null, t
 create table if not exists events(id integer primary key, at text not null, text text not null, target text, kind text not null default 'say');
 create table if not exists keymeta(key text primary key, kind text not null, url text not null default '', link text not null default '', info text not null default '', ok integer, note text not null default '', at text not null);
 create table if not exists handoffs(id integer primary key, link_id text not null, src_issue text not null unique, dst_issue text, depth integer not null default 1, at text not null, result text not null default 'ok');
+create table if not exists custom_records(id integer primary key autoincrement, section text not null, data text not null, by text not null, at text not null, updated text not null);
+create index if not exists custom_records_section on custom_records(section, id);
 create table if not exists crm(id integer primary key autoincrement, company text not null, site text not null default '', city text not null default '', contacts text not null default '', email text not null default '', source text not null default '', stage text not null default 'new', check_text text not null default '', analysis text not null default '', subject text not null default '', letter text not null default '', reply text not null default '', reply_at text, sent_at text, sent_to text not null default '', note text not null default '', issue_id text, tries integer not null default 0, at text not null, moved_at text not null, by text not null default '');
 `;
 // Новые столбцы старых таблиц: добавляем по одному, у кого уже есть — пропускаем
@@ -29,7 +31,7 @@ const COLUMNS = [
   ['nodes', "kind text not null default 'agent'"], ['nodes', "name text not null default ''"], ['nodes', "title text not null default ''"],
   ['nodes', "brief text not null default ''"], ['nodes', "by text not null default 'ученик'"], ['nodes', 'connections text'],
   ['links', "real integer not null default 0"], ['links', "by text not null default 'ученик'"], ['links', 'since text'],
-  ['audit', 'agent text'],
+  ['audit', 'agent text'], ['nodes', "template text not null default ''"],
 ];
 const now = () => new Date().toISOString();
 export const newId = () => crypto.randomBytes(8).toString('hex');
@@ -107,16 +109,16 @@ export class Store {
   dropArea(id) { this.run('update nodes set area_id=null where area_id=?', id); this.run("delete from notes where target='area' and target_id=?", id); this.run('delete from areas where id=?', id); this.changed(); }
   node(id) { const n = this.one('select * from nodes where agent_id=?', id); return n && { ...n, connections: n.connections ? JSON.parse(n.connections) : [] }; }
   saveNode(n) {
-    const cur = this.node(n.agent_id) || { area_id: null, x: 0, y: 0, icon: 'robot', kind: isDraft(n.agent_id) ? 'draft' : 'agent', name: '', title: '', brief: '', by: 'ученик', connections: [] }, v = { ...cur, ...n };
-    this.run('insert into nodes(agent_id,area_id,x,y,icon,kind,name,title,brief,by,connections) values(?,?,?,?,?,?,?,?,?,?,?) on conflict(agent_id) do update set area_id=excluded.area_id,x=excluded.x,y=excluded.y,icon=excluded.icon,name=excluded.name,title=excluded.title,brief=excluded.brief,connections=excluded.connections',
-      n.agent_id, v.area_id ?? null, +v.x || 0, +v.y || 0, cut(v.icon || 'robot', 24), cur.kind, cut(v.name, 60), cut(v.title, 80), cut(v.brief, 4000), cur.by, JSON.stringify(Array.isArray(v.connections) ? v.connections.slice(0, 30) : []));
+    const cur = this.node(n.agent_id) || { area_id: null, x: 0, y: 0, icon: 'robot', kind: isDraft(n.agent_id) ? 'draft' : 'agent', name: '', title: '', brief: '', by: 'ученик', connections: [], template: '' }, v = { ...cur, ...n };
+    this.run('insert into nodes(agent_id,area_id,x,y,icon,kind,name,title,brief,by,connections,template) values(?,?,?,?,?,?,?,?,?,?,?,?) on conflict(agent_id) do update set area_id=excluded.area_id,x=excluded.x,y=excluded.y,icon=excluded.icon,name=excluded.name,title=excluded.title,brief=excluded.brief,connections=excluded.connections,template=excluded.template',
+      n.agent_id, v.area_id ?? null, +v.x || 0, +v.y || 0, cut(v.icon || 'robot', 24), cur.kind, cut(v.name, 60), cut(v.title, 80), cut(v.brief, 4000), cur.by, JSON.stringify(Array.isArray(v.connections) ? v.connections.slice(0, 30) : []), cut(v.template, 41));
     this.changed({ node: n.agent_id }); return this.node(n.agent_id);
   }
   // Черновик стал настоящим агентом: место, значок, описание и связи переходят к нему, черновик исчезает
   promote(draft, agentId, extra = {}) {
     const d = this.node(draft) || {};
     this.run('delete from nodes where agent_id=?', agentId);
-    this.run('insert into nodes(agent_id,area_id,x,y,icon,kind,name,title,brief,by,connections) values(?,?,?,?,?,?,?,?,?,?,?)', agentId, extra.area_id ?? d.area_id ?? null, extra.x ?? d.x ?? 0, extra.y ?? d.y ?? 0, cut(extra.icon || d.icon || 'robot', 24), 'agent', '', '', cut(d.brief || extra.brief, 4000), d.by || 'нейросеть', '[]');
+    this.run('insert into nodes(agent_id,area_id,x,y,icon,kind,name,title,brief,by,connections,template) values(?,?,?,?,?,?,?,?,?,?,?,?)', agentId, extra.area_id ?? d.area_id ?? null, extra.x ?? d.x ?? 0, extra.y ?? d.y ?? 0, cut(extra.icon || d.icon || 'robot', 24), 'agent', '', '', cut(d.brief || extra.brief, 4000), d.by || 'нейросеть', '[]', cut(d.template, 41));
     if (d.agent_id) {
       this.run('update links set from_id=? where from_id=?', agentId, draft); this.run('update links set to_id=? where to_id=?', agentId, draft);
       this.run("update notes set target_id=? where target='agent' and target_id=?", agentId, draft); this.run('update avatars set agent_id=? where agent_id=?', agentId, draft);
@@ -140,6 +142,21 @@ export class Store {
   // --- пожелания ученика и ответы нейросети ---
   addNote(target, targetId, text, by) { const r = this.run('insert into notes(target,target_id,text,by,at) values(?,?,?,?,?)', target, targetId, cut(text, 2000), by, now()); this.changed({ note: Number(r.lastInsertRowid) }); return this.one('select * from notes where id=?', Number(r.lastInsertRowid)); }
   closeNote(id, answer) { this.run("update notes set status='done', answer=?, done_at=? where id=?", cut(answer, 2000), now(), id); this.changed({ note: id }); return this.one('select * from notes where id=?', id); }
+
+  // --- записи своих разделов (папка доработок): общая таблица, раздел — столбец section ---
+  record(section, id) { const r = this.one('select * from custom_records where section=? and id=?', section, id); return r && { id: r.id, data: JSON.parse(r.data), by: r.by, at: r.at, updated: r.updated }; }
+  records(section, { limit = 200, offset = 0 } = {}) {
+    const lim = Math.min(Math.max(Math.floor(+limit) || 200, 1), 1000), off = Math.max(Math.floor(+offset) || 0, 0);
+    return { items: this.all('select * from custom_records where section=? order by id desc limit ? offset ?', section, lim, off).map((r) => ({ id: r.id, data: JSON.parse(r.data), by: r.by, at: r.at, updated: r.updated })), total: this.one('select count(*) n from custom_records where section=?', section).n };
+  }
+  addRecord(section, data, by) { const t = now(), r = this.run('insert into custom_records(section,data,by,at,updated) values(?,?,?,?,?)', section, JSON.stringify(data), by, t, t); this.changed({ custom: section }); return this.record(section, Number(r.lastInsertRowid)); }
+  saveRecord(section, id, data) { this.run('update custom_records set data=?, updated=? where section=? and id=?', JSON.stringify(data), now(), section, id); this.changed({ custom: section }); return this.record(section, id); }
+  dropRecord(section, id) { this.run('delete from custom_records where section=? and id=?', section, id); this.changed({ custom: section }); }
+  // Сколько записей и байт в каждом разделе и всего — для лимитов и canvas custom check
+  recordStats() {
+    const by = Object.fromEntries(this.all('select section, count(*) n, sum(length(cast(data as blob))) bytes from custom_records group by section').map((r) => [r.section, { n: r.n, bytes: r.bytes || 0 }]));
+    return { sections: by, n: Object.values(by).reduce((a, x) => a + x.n, 0), bytes: Object.values(by).reduce((a, x) => a + x.bytes, 0) };
+  }
 
   // --- лента стройки: что нейросеть делает прямо сейчас ---
   event(text, target = null, kind = 'say') { this.run('insert into events(at,text,target,kind) values(?,?,?,?)', now(), cut(text, 300), target, kind); this.run('delete from events where id < (select max(id) - 500 from events)'); this.changed({ event: true, target }); }

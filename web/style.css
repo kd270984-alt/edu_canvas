@@ -163,3 +163,35 @@ td.act>*+*{margin-left:6px}
 .crm-lead textarea{min-height:60px}
 .crm-act{display:flex;flex-wrap:wrap;gap:8px;align-items:center;border-top:1px solid var(--line);padding-top:14px}.crm-act select{width:auto;margin:0;padding:7px 10px;max-width:100%}
 @media(max-width:760px){.crm-fs{grid-template-columns:1fr}.crm-board{min-height:300px}}
+/* Свои разделы (папка доработок) и образцы агентов */
+.x-page .x-tools{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.x-page .x-body{min-width:0;display:flex;flex-direction:column;gap:14px;overflow-x:auto}.x-page .x-body table{max-width:100%}
+.dform [data-tnote]{margin:-4px 0 2px}.dform [data-tnote] p+p,.modal [data-tnote] p+p{margin-top:6px}
+@media(max-width:760px){.side{overflow-x:auto;overflow-y:hidden;scrollbar-width:none;justify-content:flex-start}.side::-webkit-scrollbar{display:none}.side button{flex:1 0 auto;min-width:50px;padding:6px 3px}}
+
+/* 0.4.9: датчики в CRM */
+.page.crm .phead{flex-shrink:0} /* шапка в две строки не сжимается и не наезжает на текст под ней */
+.mini-box{display:contents}
+.mini-srv{display:inline-flex;align-items:center;gap:14px;margin-left:18px;padding:3px 10px;background:none;border:1px solid transparent;border-radius:10px;color:inherit;font:inherit;cursor:pointer;text-align:left}
+.mini-srv:hover{border-color:var(--line,#d5d9de);background:rgba(127,127,127,.07)}
+.mini-srv .mm{display:inline-flex;align-items:center;gap:7px;--lv:#33bf3e}
+.mini-srv .mm.lv-ok{--lv:#33bf3e}.mini-srv .mm.lv-warn{--lv:#efb100}.mini-srv .mm.lv-bad{--lv:#df2f2a}
+.mini-srv .mv{display:block;width:56px;line-height:0}.mini-srv svg.gauge{width:56px;height:auto;max-height:40px}
+.mini-srv .gauge .tip{fill:var(--lv)}.mini-srv .gauge .seg{transition:opacity .4s}.mini-srv .gauge .seg.dim{opacity:.2}
+.mini-srv .mt{display:flex;flex-direction:column;line-height:1.2;white-space:nowrap}
+.mini-srv .mt b{font-size:13px;font-weight:600}.mini-srv .mt i{font-style:normal;color:var(--lv)}
+.mini-srv .mm.lv-bad .val{color:var(--err)}
+.mini-srv .mt small{font-size:11px;opacity:.65}
+.mini-srv .mm.meter{background:none;border:0;border-radius:0;padding:0}.mini-srv .mt .val{font-size:15px;font-weight:700;letter-spacing:0;line-height:1.2}.mini-srv .mt .sub{text-align:left}
+/* шапка CRM в одну строку — только где она точно влезает и при «100 %» на обоих датчиках; уже — переносится, но не вылезает за край */
+@media (min-width:1540px){.page.crm .phead{flex-wrap:nowrap}}
+@media (min-width:1360px) and (max-width:1539px){.mini-srv{margin-left:4px;gap:8px}.mini-srv .mt small{display:none}.page.crm .phead{flex-wrap:nowrap;gap:10px}}
+@media (max-width:899px){.mini-srv .mt small{display:none}.mini-srv{gap:10px}}
+@media (max-width:599px){.page.crm .phead{flex-wrap:wrap}.mini-box{display:block;order:5;flex:0 0 100%;min-width:0}.mini-srv{margin-left:0;display:flex;justify-content:space-between;gap:6px;padding:3px 4px}.mini-srv .mv,.mini-srv svg.gauge{width:42px}.mini-srv .mm{gap:5px}.mini-srv .mt b{font-size:12px}}
+
+/* 0.4.9: вопрос агента */
+.askbox{margin-top:8px}.askbox .aq{display:grid;gap:6px}.askbox .aq p{margin:0}.aopts{display:flex;flex-wrap:wrap;gap:6px}
+.aopts button[aria-pressed=true]{background:var(--ask);border-color:var(--ask);color:#fff}.askbox textarea{width:100%;resize:vertical}
+
+/* 0.4.9: «Найти 1 компанию» */
+.crm-find{margin:0 0 8px;font-size:13.5px}.crm-find[hidden]{display:none}
+@media (max-width:1539px){.page.crm .phead [data-find]{font-size:0}.page.crm .phead [data-find] svg{font-size:initial;margin:0}}

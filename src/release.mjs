@@ -2,7 +2,7 @@
 // с отпечатком: правку кода руками видно сразу. Править можно — на свою ответственность: обновление холста её сотрёт.
 import fs from 'node:fs'; import path from 'node:path'; import crypto from 'node:crypto';
 
-export const PARTS = ['src', 'web', 'themes', 'bin', 'package.json', 'docs/BUILDER.md']; // то же, что копирует deploy/install.sh
+export const PARTS = ['src', 'web', 'themes', 'bin', 'examples', 'package.json', 'docs/BUILDER.md', 'docs/DEV.md']; // то же, что копирует deploy/install.sh
 const walk = (root, rel) => { const p = path.join(root, rel), st = fs.statSync(p, { throwIfNoEntry: false }); if (!st) return []; if (st.isFile()) return [rel]; return fs.readdirSync(p).sort().flatMap((n) => walk(root, path.posix.join(rel, n))); };
 const hash = (f) => crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex').slice(0, 32);
 export function fingerprint(root) { return Object.fromEntries(PARTS.flatMap((x) => walk(root, x)).filter((f) => !/(^|\/)\.|\.DS_Store$/.test(f)).map((f) => [f, hash(path.join(root, f))])); }

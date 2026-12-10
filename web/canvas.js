@@ -1,6 +1,6 @@
 // Холст: области, агенты и связи. Ученик рисует замысел (черновики) и пишет пожелания, строит нейросеть.
 // Движение на экране — только от настоящих событий: состояние агентов из Paperclip и изменения холста.
-import { $, $$, h, esc, ico, api, toast, modal, form, ask, STATE, AGENT_ICONS } from '/ui.js';
+import { $, $$, h, esc, ico, api, toast, modal, form, ask, STATE, stateText, AGENT_ICONS } from '/ui.js';
 export const NW = 236, NH = 92;
 const GAP = 24; // столько свободного места держим между областями (как на сервере)
 const COLORS = ['a', 'b', 'c', 'd', 'e'];
@@ -110,12 +110,12 @@ export class Canvas {
     for (const n of this.nodes) {
       const a = this.item(n.agent_id); if (!a) continue; seen.add(a.id); const wl = this.wishes('agent', a.id).length;
       const ask = (n.connections || []).filter((c) => String(c.methods || 'GET').split(',').some((m) => m && m !== 'GET') && c.allowWrite === false), wr = ask.length ? ask.map((c) => (c.auth === 'smtp' ? 'отправку писем' : `запись в «${c.service}»`)).join(', ') : '';
-      const line = a.draft ? 'черновик · ждёт нейросеть' : a.state === 'run' && a.task ? a.task.title : (a.state === 'err' || a.state === 'prep') && a.reason ? a.reason : STATE[a.state];
+      const line = a.draft ? 'черновик · ждёт нейросеть' : a.state === 'run' && a.continuing ? a.reason : a.state === 'run' && a.task ? a.task.title : (a.state === 'err' || a.state === 'prep') && a.reason ? a.reason : stateText(a);
       const sw = a.draft ? '<span class="sw dis" title="Черновик: включит нейросеть, когда построит"><i></i></span>' : a.unready ? '' : `<button class="sw ${a.state !== 'off' ? 'on' : ''}" data-sw role="switch" aria-checked="${a.state !== 'off'}" aria-label="${a.state !== 'off' ? 'Выключить' : 'Включить'} «${esc(a.name)}»"><i></i></button>`;
       let e = keep.get(a.id); const inner = `<span class="face">${this.face(a.id, 24)}</span><span class="txt"><b>${esc(a.name)}</b><i>${esc(a.title || a.engine || '')}</i></span>${sw}<span class="st"><span class="dot"></span><em>${esc(line)}</em>${a.queue ? `<span class="qn" title="Задач в очереди">в очереди ${a.queue}</span>` : ''}${a.draft ? '' : `<span class="cnt" title="Выполнено задач${a.tokens ? ' / потрачено токенов (прочитано и написано) за всё время' : ''}"><span class="cd">${a.done || 0}</span>${a.tokens ? ` / <span class="ct">${esc(a.tokens)}</span>` : ''}</span>`}${wl ? `<span class="wish" title="Открытые пожелания">${ico('chat', 13)} ${wl}</span>` : ''}${wr ? `<span class="wish wlock" title="Нейросеть просит ${esc(wr)}. Включает ученик: карточка агента → «Сейчас» → «Подключения»">${ico('lock', 13)} ${ask.every((c) => c.auth === 'smtp') ? 'отправка' : 'запись'} выкл.</span>` : ''}</span>`;
       if (!e) { e = h(`<div class="node" tabindex="0" role="button" data-id="${esc(a.id)}"><div class="in"></div><button class="port" title="Протяните связь к другому агенту" aria-label="Связь от «${esc(a.name)}»"></button></div>`); box.append(e); this.bindNode(e); }
       if (e._in !== inner) { $('.in', e).innerHTML = inner; e._in = inner; const s = $('[data-sw]', e); if (s) { s.onpointerdown = (p) => p.stopPropagation(); s.onclick = (ev) => { ev.stopPropagation(); this.agentSwitch(a.id); }; } }
-      e.className = `node s-${a.state}${a.draft ? ' draft' : ''}${this.app.sel === a.id ? ' sel' : ''}${this.born_(a.id)}${['lift', 'out', 'cross', 'land'].filter((c) => e.classList.contains(c)).map((c) => ' ' + c).join('')}`; e.style.left = n.x + 'px'; e.style.top = n.y + 'px'; e.setAttribute('aria-label', `${a.name}, ${a.draft ? 'черновик' : STATE[a.state]}`);
+      e.className = `node s-${a.state}${a.draft ? ' draft' : ''}${this.app.sel === a.id ? ' sel' : ''}${this.born_(a.id)}${['lift', 'out', 'cross', 'land'].filter((c) => e.classList.contains(c)).map((c) => ' ' + c).join('')}`; e.style.left = n.x + 'px'; e.style.top = n.y + 'px'; e.setAttribute('aria-label', `${a.name}, ${a.draft ? 'черновик' : stateText(a)}`);
     }
     for (const [id, e] of keep) if (!seen.has(id)) e.remove();
   }

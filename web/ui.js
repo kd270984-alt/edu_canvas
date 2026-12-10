@@ -22,6 +22,8 @@ const P = {
 export const AGENT_ICONS = ['robot', 'pen', 'search', 'chart', 'mail', 'check', 'coin', 'image', 'chat', 'doc', 'cal', 'bell', 'cart', 'people', 'gear'];
 export const ico = (n, s = 20) => `<svg class="ico" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[n] || P.robot}</svg>`;
 export const STATE = { run: 'работает', idle: 'ждёт задачу', ask: 'ждёт человека', err: 'сбой', off: 'выключен', prep: 'готовится', draft: 'черновик' };
+// Строка состояния: агент спросил человека — «ждёт ответа»
+export const stateText = (a) => (a.asking ? 'ждёт ответа' : STATE[a.state]);
 export function toast(t, kind = '') { const e = h(`<div class="toast ${kind}">${esc(t)}</div>`); $('#toasts').append(e); setTimeout(() => e.remove(), kind === 'bad' ? 7000 : 3500); }
 export function modal(title, body, { wide = false, onClose = null } = {}) {
   const prev = document.activeElement, m = h(`<div class="veil"><div class="modal ${wide ? 'wide' : ''}" role="dialog" aria-modal="true" aria-label="${esc(title)}"><header><h2>${esc(title)}</h2><button class="icon" data-x aria-label="Закрыть">${ico('x')}</button></header><div class="mb"></div></div></div>`);

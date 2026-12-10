@@ -3,7 +3,7 @@
 // пожелания, строит нейросеть. Ученику оставлены выключатели (стоп-кран), задача агенту и ключи в сейф.
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import crypto from 'node:crypto'; import { fileURLToPath } from 'node:url';
 import { Store, draftId } from './store.mjs'; import { Paperclip, PaperclipError, AIKEY, repairLegacy } from './paperclip.mjs'; import { Engine, journal } from './engine.mjs'; import { Host } from './host.mjs';
-import { Bad, str, opt, ID, areaSpot, nodeSpot } from './util.mjs'; import { builderRoutes, silent } from './builder.mjs'; import { KINDS, parse as keyParse, check as keyCheck } from './keys.mjs'; import { Handoffs } from './handoff.mjs'; import { Connector } from './connect.mjs'; import { AiLogin } from './ai.mjs'; import { Schedules } from './schedule.mjs'; import { Servers } from './servers.mjs'; import { runCheck, budget } from './check.mjs'; import { Crm } from './crm.mjs';
+import { Bad, str, opt, ID, areaSpot, nodeSpot } from './util.mjs'; import { builderRoutes, silent } from './builder.mjs'; import { KINDS, kindOf, parse as keyParse, check as keyCheck } from './keys.mjs'; import { Custom, cleanRecord, LIM, FILE_RE, CUSTOM_DIR } from './custom.mjs'; import { Handoffs } from './handoff.mjs'; import { Connector } from './connect.mjs'; import { AiLogin } from './ai.mjs'; import { Schedules } from './schedule.mjs'; import { Servers } from './servers.mjs'; import { runCheck, budget } from './check.mjs'; import { Crm } from './crm.mjs'; import { pendingQuestion, answerIssue } from './ask.mjs'; import { ASKABLE } from './engine.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url)), ROOT = path.resolve(HERE, '..');
 const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.json': 'application/json; charset=utf-8', '.woff2': 'font/woff2', '.md': 'text/markdown; charset=utf-8' };
@@ -19,7 +19,7 @@ const KEYNAME = /^[a-zA-Z0-9_.-]{2,120}$/;
 // Пауза перед следующей попыткой входа после n ошибок подряд: до 5 — без паузы, дальше 1, 2, 4, 8, 16, 30 с
 export const loginPause = (n) => (n < 5 ? 0 : Math.min(1000 * 2 ** (n - 5), 30000));
 
-export function createApp({ store, pc, engine, host, themesDir = path.join(ROOT, 'themes'), webDir = path.join(ROOT, 'web'), guideFile = path.join(ROOT, 'docs', 'BUILDER.md'), secure = false, setupFile = '', builderFile = '', handoffs = null, onCrm = null, servers = null, root = ROOT }) {
+export function createApp({ store, pc, engine, host, themesDir = path.join(ROOT, 'themes'), webDir = path.join(ROOT, 'web'), guideFile = path.join(ROOT, 'docs', 'BUILDER.md'), secure = false, setupFile = '', builderFile = '', handoffs = null, onCrm = null, servers = null, root = ROOT, customDir = '', devGuideFile = path.join(ROOT, 'docs', 'DEV.md') }) {
   const fails = new Map(); // логин+адрес → {n, until}
   if (!store.one('select id from users limit 1') && !store.meta('setup')) {
     const code = crypto.randomBytes(12).toString('base64url'); store.meta('setup', crypto.createHash('sha256').update(code).digest('hex'));
@@ -53,13 +53,38 @@ export function createApp({ store, pc, engine, host, themesDir = path.join(ROOT,
     const n = store.saveNode({ agent_id: draftId(), area_id: a.id, ...pos, name: 'Поисковик', title: 'Ищет компании', brief: '', icon: 'robot' });
     store.run('update nodes set by=? where agent_id=?', 'холст', n.agent_id); store.log('холст', 'заготовка: область «Продажи» и черновик «Поисковик»', a.title);
   };
-  const connector = new Connector({ store, pc, engine }), ai = new AiLogin({ store, pc, engine }), sched = new Schedules({ store, pc, engine }), crm = new Crm({ store, pc, engine, connector });
+  const custom = new Custom(customDir), connector = new Connector({ store, pc, engine, custom }), ai = new AiLogin({ store, pc, engine }), sched = new Schedules({ store, pc, engine }), crm = new Crm({ store, pc, engine, connector });
   onCrm?.(crm);
   engine.after?.('slow', () => connector.ownAll().catch(() => {})); // старые подключения, открытые всей компании
   servers ||= new Servers({ store, dataDir: path.dirname(builderFile || setupFile || path.join(ROOT, 'data', '-')) });
   const version = (() => { try { return JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version; } catch { return '?'; } })();
-  const check = () => runCheck({ engine, host, pc, servers, connector, root, store });
-  const ctx = { store, pc, engine, known, card, area, placeIn, Bad, handoffs, connector, ai, sched, crm, servers, check, version };
+  const check = () => runCheck({ engine, host, pc, servers, connector, root, store, custom });
+  // Образец агента для черновика: поля образца подставляются, что передали явно — важнее
+  const fromTemplate = (b) => { const id = String(b.template || '').trim(); if (!id) return { name: b.name, title: b.title, brief: b.brief, icon: b.icon, template: '' }; const t = custom.template(id); if (!t) throw new Bad('Такого образца нет'); return { name: b.name || t.name, title: b.title ?? t.title, brief: b.brief ?? t.brief, icon: b.icon || t.icon, template: t.id }; };
+  // Записи своих разделов: один набор правил и для ученика (кука), и для нейросети (ключ строителя)
+  const section = (sid) => custom.section(sid) || (() => { throw new Bad('Такого раздела нет', 404); })();
+  const recOf = (sid, n) => { const r = store.record(sid, +n); if (!r) throw new Bad('Такой записи нет', 404); return r; };
+  // Замена и дописывание тоже держат общий предел 50 МБ: запись могла вырасти
+  const save = (sid, n, cur, data) => { const st = store.recordStats(), grow = Buffer.byteLength(JSON.stringify(data)) - Buffer.byteLength(JSON.stringify(cur.data)); if (grow > 0 && st.bytes + grow > LIM.totalBytes) throw new Bad('В разделах холста слишком много записей: уберите ненужные', 409); return store.saveRecord(sid, +n, data); };
+  const records = {
+    list(sid, url) { const sec = section(sid), q = url.searchParams; return { ...store.records(sid, { limit: q.get('limit') || LIM.page, offset: q.get('offset') || 0 }), max: sec.maxRecords }; },
+    add(sid, body, who) {
+      const sec = section(sid), data = cleanRecord(sec, body.data, Bad), st = store.recordStats();
+      if ((st.sections[sid]?.n || 0) >= sec.maxRecords) throw new Bad(`В разделе уже ${sec.maxRecords} записей — это предел`, 409);
+      if (st.n >= LIM.total || st.bytes + Buffer.byteLength(JSON.stringify(data)) > LIM.totalBytes) throw new Bad('В разделах холста слишком много записей: уберите ненужные', 409);
+      return store.addRecord(sid, data, who);
+    },
+    put(sid, n, body) { const sec = section(sid), cur = recOf(sid, n); return save(sid, n, cur, cleanRecord(sec, body.data, Bad)); },
+    patch(sid, n, body) { const sec = section(sid), cur = recOf(sid, n); return save(sid, n, cur, cleanRecord(sec, body.data, Bad, cur.data)); },
+    remove(sid, n, who, only) {
+      const sec = section(sid), r = recOf(sid, n); if (only && r.by !== only) throw new Bad('Эту запись удаляет ученик в разделе', 409);
+      store.dropRecord(sid, +n); store.log(who, 'удалена запись раздела', `${sec.title} · №${n}`); return { ok: true };
+    },
+  };
+  // Правила доработок (docs/DEV.md): без шапки — ученику; нейросети шапка с числом подхваченного
+  const devText = () => (fs.existsSync(devGuideFile) ? fs.readFileSync(devGuideFile, 'utf8') : '');
+  const devGuide = () => { const a = custom.active, bad = custom.bad(); return `Холст ${version} — доработки (правила этой версии; правила стройки агентов — canvas guide)\n` + (a.exists ? `Папка доработок: ${custom.dir} · подхватилось: форм Сейфа ${a.keys.length}, образцов ${a.templates.length}, разделов ${a.sections.length}; пропущено ${bad} (canvas custom check)` : 'Папки доработок нет — поставьте холст заново (install.sh создаст её)') + '\n\n' + devText(); };
+  const ctx = { custom, store, pc, engine, known, card, area, placeIn, Bad, handoffs, connector, ai, sched, crm, servers, check, version, fromTemplate, records, devGuide };
   engine.after?.('slow', () => sched.heal(engine.s?.routines).catch(() => {}));
 
   // --- вход ---
@@ -111,8 +136,8 @@ export function createApp({ store, pc, engine, host, themesDir = path.join(ROOT,
     return { ok: !bad.length, errors: bad };
   });
   on('POST', /^\/api\/drafts$/, (c) => {
-    const b = c.body, aid = b.area_id ? area(b.area_id).id : null, pos = b.x !== undefined ? { x: +b.x, y: +b.y } : placeIn(aid);
-    const n = store.saveNode({ agent_id: draftId(), area_id: aid, ...pos, name: str(b.name, 60, 'имя'), title: opt(b.title, 80), brief: opt(b.brief, 4000), icon: opt(b.icon, 24) || 'robot' });
+    const b = c.body, t = fromTemplate(b), aid = b.area_id ? area(b.area_id).id : null, pos = b.x !== undefined ? { x: +b.x, y: +b.y } : placeIn(aid);
+    const n = store.saveNode({ agent_id: draftId(), area_id: aid, ...pos, name: str(t.name, 60, 'имя'), title: opt(t.title, 80), brief: opt(t.brief, 4000), icon: opt(t.icon, 24) || 'robot', template: t.template });
     store.log(c.user.name, 'нарисован черновик агента', n.name, n.agent_id); return n;
   });
   on('DELETE', /^\/api\/drafts\/([^/]+)$/, (c) => { const k = card(c.id); if (!k.draft) throw new Bad('Это настоящий агент: выключите его или напишите пожелание', 409); store.dropNode(c.id); store.log(c.user.name, 'убран черновик агента', k.name); return { ok: true }; });
@@ -161,6 +186,7 @@ export function createApp({ store, pc, engine, host, themesDir = path.join(ROOT,
   on('POST', /^\/api\/crm\/leads\/(\d+)\/send$/, (c) => crm.send(c.id, c.user.name));
   on('DELETE', /^\/api\/crm\/leads\/(\d+)$/, (c) => crm.remove(c.id, c.user.name));
   on('POST', /^\/api\/crm\/start$/, (c) => crm.start(c.user.name));
+  on('POST', /^\/api\/crm\/find$/, (c) => crm.find(c.user.name));
   on('POST', /^\/api\/crm\/replies$/, () => crm.replies());
   on('PUT', /^\/api\/crm\/settings$/, (c) => crm.configure(c.body, c.user.name));
   on('GET', /^\/api\/ai$/, () => ai.view());
@@ -180,9 +206,18 @@ export function createApp({ store, pc, engine, host, themesDir = path.join(ROOT,
   on('GET', /^\/api\/agents\/([^/]+)\/last$/, async (c) => {
     known(c.id); const t = (i) => Date.parse(i.completedAt || i.updatedAt || i.createdAt || 0) || 0;
     const mine = (await pc.issues()).filter((x) => x.assigneeAgentId === c.id && x.status !== 'cancelled').sort((x, y) => t(y) - t(x));
-    const i = mine.find((x) => ['in_review', 'blocked'].includes(x.status)) || mine[0]; if (!i) return { task: null };
+    // задача с вопросом агента — первой; иначе ждущая человека, иначе последняя
+    const i = mine.find((x) => engine.s.asks?.has(x.id)) || mine.find((x) => ['in_review', 'blocked'].includes(x.status)) || mine[0]; if (!i) return { task: null };
+    let question = null; if (ASKABLE.has(i.status)) { try { question = pendingQuestion(await pc.interactions(i.id)); } catch { /* без вопроса */ } }
     let result = '', noAnswer = false; try { const cm = await pc.comments(i.id); result = String(cm.filter((x) => x.authorAgentId === c.id).at(-1)?.body || ''); noAnswer = silent(i, cm, c.id); } catch { /* без итога */ }
-    return { task: { key: i.identifier, title: i.title, status: i.status, at: i.completedAt || i.updatedAt || null, result: result.slice(0, 6000), noAnswer } };
+    return { task: { key: i.identifier, title: i.title, status: i.status, at: i.completedAt || i.updatedAt || null, result: result.slice(0, 6000), noAnswer, ...(question ? { question } : {}) } };
+  });
+  // Ответ на вопрос агента (его задавал агент инструментом Paperclip): {key, interactionId, answers: {id вопроса: текст или вариант}}
+  on('POST', /^\/api\/agents\/([^/]+)\/answer$/, async (c) => {
+    known(c.id); const i = await pc.issue(str(c.body.key, 40, 'задача'));
+    if (i.assigneeAgentId !== c.id) throw new Bad('Это задача другого агента', 409);
+    await answerIssue(pc, i, str(c.body.interactionId, 80, 'вопрос'), c.body.answers, Bad); engine.forgetAsk(i.id); engine.answered(c.id);
+    store.log(c.user.name, 'Ответ на вопрос агента', `${i.identifier} · ${i.title}`.slice(0, 160)); store.changed(); await engine.slow(); return { ok: true };
   });
   // Задача ждёт человека (на приёмке или остановлена): «Принять» — готово, «Закрыть» — отменена. Другие задачи не трогаем
   on('POST', /^\/api\/agents\/([^/]+)\/task-close$/, async (c) => {
@@ -213,9 +248,9 @@ export function createApp({ store, pc, engine, host, themesDir = path.join(ROOT,
   // Положить ключ: вид сервиса → разбор → проверка у сервиса → сейф Paperclip. Проверка не прошла — ключ не кладём (ученик
   // правит и жмёт ещё раз, поля формы остаются), если он сам не выбрал «Положить без проверки».
   const metaSave = (key, kind, p, r) => store.run('insert into keymeta(key,kind,url,link,info,ok,note,at) values(?,?,?,?,?,?,?,?) on conflict(key) do update set kind=excluded.kind,url=excluded.url,link=excluded.link,info=excluded.info,ok=excluded.ok,note=excluded.note,at=excluded.at', key, kind, p.url || '', p.link || '', p.info || '', r.ok === null ? null : r.ok ? 1 : 0, String(r.text || '').slice(0, 600), new Date().toISOString());
-  const verify = async (kind, p, force) => { const r = await keyCheck(kind, p); if (r.ok === false && !force) throw new Bad(r.text, 422); return r; };
+  const verify = async (kind, p, force) => { const r = await keyCheck(kind, p, custom); if (r.ok === false && !force) throw new Bad(r.text, 422); return r; };
   on('POST', /^\/api\/keys$/, async (c) => {
-    const kind = KINDS[c.body.kind] ? c.body.kind : 'other', K = KINDS[kind], have = await pc.secrets(), p = keyParse(kind, c.body, Bad);
+    const kind = kindOf(c.body.kind, custom) ? c.body.kind : 'other', K = kindOf(kind, custom), have = await pc.secrets(), p = keyParse(kind, c.body, Bad, custom);
     const name = kind === 'other' ? str(c.body.name, 120, 'название') : opt(c.body.name, 120) || K.title;
     let key = String(c.body.key || '').trim() || (kind === 'other' ? name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') : K.key);
     if (kind !== 'other' && !c.body.key) { const base = key; for (let i = 2; have.some((s) => s.key === key); i++) key = `${base}-${i}`; }
@@ -228,8 +263,8 @@ export function createApp({ store, pc, engine, host, themesDir = path.join(ROOT,
   });
   on('POST', /^\/api\/keys\/([^/]+)\/rotate$/, async (c) => {
     const s = (await pc.secrets()).find((x) => x.id === c.id); if (!s) throw new Bad('Такого ключа нет', 404);
-    const m = store.one('select * from keymeta where key=?', s.key), kind = m?.kind && KINDS[m.kind] ? m.kind : 'other';
-    const p = kind === 'other' ? { value: String(c.body.value || ''), url: '', link: opt(c.body.link, 600) || m?.link || '', info: '' } : keyParse(kind, c.body, Bad); if (!p.value.trim()) throw new Bad('Вставьте новый ключ');
+    const m = store.one('select * from keymeta where key=?', s.key), kind = m?.kind && kindOf(m.kind, custom) ? m.kind : 'other';
+    const p = kind === 'other' ? { value: String(c.body.value || ''), url: '', link: opt(c.body.link, 600) || m?.link || '', info: '' } : keyParse(kind, c.body, Bad, custom); if (!p.value.trim()) throw new Bad('Вставьте новый ключ');
     const r = await verify(kind, p, c.body.force === true); await pc.rotateSecret(c.id, p.value); if (m || kind !== 'other' || p.link) metaSave(s.key, kind, p, r);
     store.log(c.user.name, 'заменён ключ', `${s.name}${r.ok ? ' · проверен' : ''}`); store.changed(); return { ok: true, check: r };
   });
@@ -242,6 +277,7 @@ export function createApp({ store, pc, engine, host, themesDir = path.join(ROOT,
   // --- журнал, сервер, темы ---
   on('GET', /^\/api\/journal$/, async () => { const [a, r] = await Promise.allSettled([pc.activity(100), pc.runs(60)]); return { items: journal(a.value || [], r.value || [], store.all('select * from audit order by id desc limit 100'), engine.s.agents), error: a.status === 'rejected' ? a.reason.message : null }; });
   // Сервер: этот сервер, другие серверы ученика (датчик по SSH), банки подписок и расход по API (если задан бюджет для банки)
+  on('GET', /^\/api\/server\/now$/, () => host.now?.() || {}); // лёгкий замер для шапки «CRM»: без Paperclip и SSH
   on('GET', /^\/api\/server$/, async () => { const [h, o] = await Promise.all([host.view(pc), servers.poll()]), b = budget(store), sp = engine.s.spend;
     return { ...h, quota: engine.view().quota, servers: o.map(({ id, name, role, host: addr, port, ok, error, cpu, mem, disk, uptime, cores, hostname, os }) => ({ id, name, role, addr, port, ok, error, cpu, mem, disk, uptime, cores, hostname, os })), spend: b ? { budget: b, spent: Math.round(sp?.spendCents || 0) / 100 } : null }; });
   on('DELETE', /^\/api\/servers\/([^/]+)$/, (c) => servers.remove(c.id, c.user.name, Bad));
@@ -253,10 +289,29 @@ export function createApp({ store, pc, engine, host, themesDir = path.join(ROOT,
   on('DELETE', /^\/api\/themes\/([^/]+)$/, (c) => { store.run('delete from themes where id=?', c.id); if (store.meta('theme') === c.id) store.meta('theme', 'makeapp'); return { ok: true }; });
   on('PUT', /^\/api\/title$/, (c) => { store.meta('title', String(c.body.title || '').slice(0, 60)); store.changed(); return { ok: true }; });
   // Инструкция для нейросети-строителя: её же видит ученик, чтобы понимать, по каким правилам строят
-  on('GET', /^\/api\/guide$/, () => ({ text: fs.existsSync(guideFile) ? fs.readFileSync(guideFile, 'utf8') : '' }));
+  on('GET', /^\/api\/guide$/, (c) => ({ text: c.url.searchParams.get('topic') === 'dev' ? devText() : fs.existsSync(guideFile) ? fs.readFileSync(guideFile, 'utf8') : '' }));
+
+  // --- доработки из папки (формы Сейфа, образцы агентов, свои разделы): то, что холст подхватил при запуске ---
+  on('GET', /^\/api\/custom$/, () => {
+    const a = custom.active;
+    return { keys: a.keys.map((k) => ({ id: k.id, title: k.title, sub: k.sub, icon: k.icon, auth: k.auth, key: k.key, token: k.token, login: k.login, password: k.password, site: k.site, how: k.how, lost: k.lost, link: k.link, check: !!k.check })),
+      templates: a.templates.map(({ file, ...t }) => t), sections: a.sections.map((x) => ({ id: x.id, title: x.title, icon: x.icon, order: x.order, about: x.about, fields: x.fields, maxRecords: x.maxRecords, files: x.files, v: x.v })) };
+  });
+  on('GET', /^\/api\/custom\/sections\/([^/]+)\/records$/, (c) => records.list(c.id, c.url));
+  on('POST', /^\/api\/custom\/sections\/([^/]+)\/records$/, (c) => records.add(c.id, c.body, c.user.name));
+  on('PUT', /^\/api\/custom\/sections\/([^/]+)\/records\/(\d+)$/, (c) => records.put(c.id, c.m[2], c.body));
+  on('PATCH', /^\/api\/custom\/sections\/([^/]+)\/records\/(\d+)$/, (c) => records.patch(c.id, c.m[2], c.body));
+  on('DELETE', /^\/api\/custom\/sections\/([^/]+)\/records\/(\d+)$/, (c) => records.remove(c.id, c.m[2], c.user.name));
+  // Статус задачи по ключу (X-12): раздел ученика спрашивает, чем кончилось у агента. Только задачи агентов холста
+  on('GET', /^\/api\/tasks\/([^/]+)$/, async (c) => {
+    let i; try { i = await pc.issue(c.id); } catch (e) { if (e.status === 404) throw new Bad('Такой задачи нет', 404); throw e; }
+    const aid = i.assigneeAgentId; if (!aid || !engine.view().agents.some((a) => a.id === aid)) throw new Bad('Такой задачи нет у агентов холста', 404);
+    let result = '', noAnswer = false; try { const cm = await pc.comments(i.id); result = String(cm.filter((x) => x.authorAgentId === aid).at(-1)?.body || ''); noAnswer = silent(i, cm, aid); } catch { /* без итога */ }
+    return { key: i.identifier, title: i.title, status: i.status, agentId: aid, at: i.completedAt || i.updatedAt || null, result: result.slice(0, 6000), noAnswer };
+  });
 
   // --- вход нейросети-строителя ---
-  const bRoutes = []; builderRoutes((m, re, fn) => bRoutes.push({ m, re, fn }), { ...ctx, guide: () => `Холст ${version} — правила этой версии (их печатает установленный холст; после стройки — canvas check).\n\n` + (fs.existsSync(guideFile) ? fs.readFileSync(guideFile, 'utf8') : '') });
+  const bRoutes = []; builderRoutes((m, re, fn) => bRoutes.push({ m, re, fn }), { ...ctx, topicGuide: (t) => (t === 'dev' ? devGuide() : null), guide: () => `Холст ${version} — правила этой версии (их печатает установленный холст; после стройки — canvas check).\n\n` + (fs.existsSync(guideFile) ? fs.readFileSync(guideFile, 'utf8') : '') });
 
   // --- живые обновления: состояние агентов от Paperclip и изменения холста сразу ---
   const streams = new Map();
@@ -270,6 +325,18 @@ export function createApp({ store, pc, engine, host, themesDir = path.join(ROOT,
     res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
     const url = new URL(req.url, 'http://x');
     try {
+      // Файлы своего раздела из папки доработок: только вошедшему, обычные файлы из списка при запуске, без выхода за папку раздела
+      if (url.pathname.startsWith('/custom/')) {
+        const m = url.pathname.match(/^\/custom\/sections\/([a-z][a-z0-9-]{1,30})\/([^/]+)$/), nf = () => new Bad('Нет такой страницы', 404);
+        if ((req.method !== 'GET' && req.method !== 'HEAD') || !m || !store.session(cookie(req))) throw nf();
+        const sec = custom.section(m[1]); if (!sec || !FILE_RE.test(m[2]) || !sec.files.includes(m[2])) throw nf();
+        let f; try {
+          const dir = path.join(custom.dir, 'sections', m[1]), real = fs.realpathSync(dir); f = path.join(dir, m[2]);
+          if (real !== path.join(fs.realpathSync(custom.dir), 'sections', m[1]) || fs.realpathSync(f) !== path.join(real, m[2])) throw nf();
+          const st = fs.lstatSync(f); if (!st.isFile() || st.size > LIM.file) throw nf();
+        } catch (e) { throw e instanceof Bad ? e : nf(); }
+        res.writeHead(200, { 'Content-Type': MIME[path.extname(f)], 'Cache-Control': 'no-cache' }); return res.end(req.method === 'HEAD' ? undefined : fs.readFileSync(f));
+      }
       if (!url.pathname.startsWith('/api/')) {
         if (req.method !== 'GET' && req.method !== 'HEAD') throw new Bad('Нет такого адреса', 404);
         const f = path.join(webDir, url.pathname === '/' ? 'index.html' : path.normalize(url.pathname).replace(/^(\.\.[/\\])+/, '')), ext = path.extname(f);
@@ -332,6 +399,6 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   if (store.meta('telegram')) { store.meta('telegram', ''); store.log('холст', 'Приём из Телеграма снят: в 0.4.8 раздела «Телеграм» нет'); }
   // Один раз после запуска: агентам холста запасного пути (до 0.4.3) — флаг доверия, иначе они не проходят самопроверку
   let repaired = false; engine.after('fast', async () => { if (repaired) return; repaired = true; const L = await repairLegacy(pc, engine.s.agents, (id) => store.node(id)?.kind === 'agent'); if (L.length) store.log('холст', 'агентам дописан флаг доверия песочницы', L.join(', ')); });
-  createApp({ store, pc, engine, host, handoffs, onCrm: (crm) => engine.after('slow', () => crm.tick()), secure: E.CANVAS_SECURE === '1', setupFile: path.join(dataDir, 'setup-code.txt'), builderFile: path.join(dataDir, 'builder.token') }).listen(port, '127.0.0.1', () => console.log(`холст: http://127.0.0.1:${port}`));
+  createApp({ store, pc, engine, host, handoffs, onCrm: (crm) => engine.after('slow', () => crm.tick()), secure: E.CANVAS_SECURE === '1', setupFile: path.join(dataDir, 'setup-code.txt'), builderFile: path.join(dataDir, 'builder.token'), customDir: E.CANVAS_CUSTOM || CUSTOM_DIR }).listen(port, '127.0.0.1', () => console.log(`холст: http://127.0.0.1:${port}`));
   engine.start();
 }

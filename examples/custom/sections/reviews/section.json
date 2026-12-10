@@ -1,0 +1,10 @@
+{ "title": "Отзывы", "icon": "chat", "order": 10, "maxRecords": 1000,
+  "about": "Отзывы клиентов: агент разбирает тон и пишет черновик ответа",
+  "fields": [
+   { "id": "author", "title": "Кто написал", "type": "text", "required": true, "max": 120 },
+   { "id": "text", "title": "Отзыв", "type": "text", "required": true, "max": 4000 },
+   { "id": "stars", "title": "Оценка", "type": "number", "min": 1, "max": 5 },
+   { "id": "status", "title": "Статус", "type": "select", "options": ["новый", "у агента", "разобран", "ответили"] },
+   { "id": "reply", "title": "Черновик ответа", "type": "text", "max": 6000 },
+   { "id": "task", "title": "Задача агента", "type": "text", "max": 40 },
+   { "id": "agent", "title": "Агент", "type": "text", "max": 64 } ] }

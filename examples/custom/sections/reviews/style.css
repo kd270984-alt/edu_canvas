@@ -1,0 +1,2 @@
+.x-reviews td.wrap{white-space:normal;min-width:200px;max-width:420px;overflow-wrap:anywhere}
+.x-reviews td:last-child{white-space:nowrap;text-align:right}

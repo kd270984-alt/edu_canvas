@@ -24,11 +24,24 @@ export const KINDS = [
   { id: 'mail', title: 'Почта', icon: 'mail', sub: 'адрес и пароль приложения' },
   { id: 'other', title: 'Другой сервис', icon: 'lock', sub: 'любой ключ или токен' },
 ];
+// Свои формы Сейфа из папки доработок (холст отдаёт их в /api/custom)
+let CUSTOM = [];
+export const setCustomKeys = (list) => { CUSTOM = Array.isArray(list) ? list : []; };
+const customOf = (id) => CUSTOM.find((k) => k.id === id) || null;
+// Простой текст из файла формы: всё экранируем, потом **жирный** и https://… становятся разметкой
+export const rich = (t) => esc(t).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/https:\/\/[^\s<"']+[^\s<"'.,;:!?)]/g, (u) => `<a href="${u}" target="_blank" rel="noopener">${u}</a>`);
 const steps = (L) => { const lead = /:$/.test(L[0]) ? L[0] : ''; return `${lead ? `<p class="klead">${lead}</p>` : ''}<ol class="ksteps">${L.slice(lead ? 1 : 0).map((x) => `<li>${x}</li>`).join('')}</ol>`; };
 const box = (title, L, open = false) => `<details class="khelp"${open ? ' open' : ''}><summary>${title}</summary>${steps(L)}</details>`;
 const what = '<label>Для чего <small>необязательно — это прочтёт нейросеть</small><input name="description" maxlength="400" placeholder="что агентам можно делать с этим сервисом"></label>';
 
+function customFields(C, rotate) {
+  const lab = (x, d) => esc(x?.label || d), ph = (x) => esc(x?.placeholder || '');
+  const site = C.site ? `<label>${lab(C.site, 'Адрес вашего аккаунта')}<input name="site" required autocomplete="off" placeholder="${ph(C.site)}" value="${esc(rotate?.info || '')}"></label>` : '';
+  const val = C.auth === 'basic' ? `<label>${lab(C.login, 'Логин')}<input name="login" autocomplete="off" required placeholder="${ph(C.login)}"></label><label>${lab(C.password, 'Пароль')}<input name="password" type="password" autocomplete="off" required placeholder="${ph(C.password)}"></label>` : `<label>${lab(C.token, 'Ключ')}<input name="token" type="password" autocomplete="off" required placeholder="${ph(C.token)}"></label>`;
+  return `${site}${val}${what}`;
+}
 function fields(kind) {
+  const C = customOf(kind); if (C) return customFields(C, null);
   if (kind === 'google') return `<label>Файл служебного аккаунта <small>JSON из Google Cloud</small><input type="file" name="file" accept=".json,application/json"></label><details class="khelp"><summary>или вставьте текст файла</summary><textarea name="json" rows="4" spellcheck="false" placeholder='{ "type": "service_account", … }'></textarea></details><div class="howbox" data-sa hidden></div><label>Ссылка на таблицу<input name="link" type="url" required placeholder="https://docs.google.com/spreadsheets/d/…"></label>${what}`;
   if (kind === 'amo') return `<label>Адрес amoCRM<input name="portal" required placeholder="https://company.amocrm.ru"></label><label>Долгосрочный токен<input name="token" type="password" autocomplete="off" required placeholder="eyJ…"></label>${what}`;
   if (kind === 'bitrix') return `<label>Ссылка входящего вебхука <small>целиком</small><input name="webhook" type="password" autocomplete="off" required placeholder="https://company.bitrix24.ru/rest/1/abc123…/"></label>${what}`;
@@ -39,7 +52,10 @@ function fields(kind) {
 
 // Открыть форму сервиса. rotate — заменить ключ того же сервиса; pre — имя и ключ, которые ждёт агент.
 export function keyForm(kind, { rotate = null, pre = {}, done = () => {} } = {}) {
-  const K = KINDS.find((k) => k.id === kind) || KINDS[5], f = h(`<form class="kform">${rotate && kind === 'other' ? `<label>Новый ключ для «${esc(rotate.name)}»<input name="value" type="password" autocomplete="off" required></label>` : fields(kind)}${HOW[kind] ? box('Где взять', HOW[kind]) : ''}${LOST[kind] ? box('Если потеряли', LOST[kind]) : ''}<div class="howbox warn" data-bad hidden></div><p class="hint">Холст сразу проверит ключ у сервиса. После сохранения ключ не покажется больше никогда — ни вам, ни нейросети.</p><div class="row end"><button type="button" class="ghost" data-force hidden>Положить без проверки</button><button class="primary" type="submit">${ico('lock', 16)} ${rotate ? 'Проверить и заменить' : 'Проверить и положить'}</button></div><p class="ferr" role="alert"></p></form>`);
+  // Форма, которой больше нет (файл убрали), — как «Другой сервис»
+  if (!KINDS.some((k) => k.id === kind) && !customOf(kind)) kind = 'other';
+  const C = customOf(kind), K = KINDS.find((k) => k.id === kind) || (C ? { title: C.title } : KINDS[5]), hw = C ? (C.how || []).map(rich) : HOW[kind], ls = C ? (C.lost || []).map(rich) : LOST[kind];
+  const f = h(`<form class="kform">${rotate && kind === 'other' ? `<label>Новый ключ для «${esc(rotate.name)}»<input name="value" type="password" autocomplete="off" required></label>` : C ? customFields(C, rotate) : fields(kind)}${hw?.length ? box('Где взять', hw) : ''}${ls?.length ? box('Если потеряли', ls) : ''}<div class="howbox warn" data-bad hidden></div><p class="hint">Холст сразу проверит ключ у сервиса. После сохранения ключ не покажется больше никогда — ни вам, ни нейросети.</p><div class="row end"><button type="button" class="ghost" data-force hidden>Положить без проверки</button><button class="primary" type="submit">${ico('lock', 16)} ${rotate ? 'Проверить и заменить' : 'Проверить и положить'}</button></div><p class="ferr" role="alert"></p></form>`);
   const m = modal(rotate ? `Заменить ключ «${rotate.name}»` : K.title, f, { wide: true });
   if (pre.name) { const n = $('[name=name]', f); if (n) n.value = pre.name; } if (pre.key) { const k = $('[name=key]', f); if (k) k.value = pre.key; }
   const err = $('.ferr', f), bad = $('[data-bad]', f), force = $('[data-force]', f), sub = $('[type=submit]', f);
@@ -67,6 +83,7 @@ export function keyForm(kind, { rotate = null, pre = {}, done = () => {} } = {})
 }
 // Выбор сервиса перед формой
 export function addKey(done, pre = {}) {
-  const b = h(`<div class="kpick">${KINDS.map((k) => `<button type="button" data-kind="${k.id}">${ico(k.icon, 22)}<span><b>${esc(k.title)}</b><small>${esc(k.sub)}</small></span></button>`).join('')}</div>`), m = modal('Какой ключ кладём?', b, { wide: true });
+  const all = [...KINDS.filter((k) => k.id !== 'other'), ...CUSTOM.map((c) => ({ id: c.id, title: c.title, icon: c.icon || 'lock', sub: c.sub || '' })), KINDS.find((k) => k.id === 'other')];
+  const b = h(`<div class="kpick">${all.map((k) => `<button type="button" data-kind="${k.id}">${ico(k.icon, 22)}<span><b>${esc(k.title)}</b><small>${esc(k.sub)}</small></span></button>`).join('')}</div>`), m = modal('Какой ключ кладём?', b, { wide: true });
   b.querySelectorAll('[data-kind]').forEach((x) => { x.onclick = () => { m.close(); keyForm(x.dataset.kind, { pre, done }); }; });
 }
