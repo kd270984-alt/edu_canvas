@@ -1,5 +1,5 @@
 // Остальные разделы: список агентов, журнал, сервер, оформление.
-import { $, $$, h, esc, ico, api, toast, modal, form, ask, STATE, when, ago, gb, num, money } from '/ui.js'; import { aiLogin } from '/ai.js'; import { addKey, keyForm } from '/keys.js';
+import { $, $$, h, esc, ico, api, toast, modal, form, ask, STATE, when, ago, gb, num, money } from '/ui.js'; import { aiLogin } from '/ai.js'; import { addKey, keyForm } from '/keys.js'; import { jarText } from '/jars.js';
 export function agentsView(root, app) {
   const el = h('<section class="page"><div class="phead"><h1>Агенты</h1><span class="hint"></span></div><div class="tw"></div></section>'); root.append(el);
   const draw = () => {
@@ -14,7 +14,7 @@ export function agentsView(root, app) {
 }
 // Сейф: ключи от сервисов. Значения уходят в зашифрованное хранилище Paperclip на этом сервере и обратно не показываются.
 export function keysView(root, app) {
-  const el = h(`<section class="page"><div class="phead"><h1>Сейф</h1><span class="sp"></span><button data-mail>${ico('mail', 18)} Подключить почту</button><button class="primary" data-add>${ico('plus', 18)} Добавить ключ</button></div><p class="hint lead">Ключи и токены от ваших сервисов: 1С, Битрикс24, amoCRM, Google, Телеграм. Они лежат зашифрованными на вашем сервере. Увидеть ключ после сохранения нельзя никому — ни вам, ни нейросети: она подключает агентов только по имени ключа. Поэтому в чат ключи не пишем никогда.</p><div class="aibox"></div><div class="kl"><p class="hint">Открываю сейф…</p></div></section>`); root.append(el);
+  const el = h(`<section class="page"><div class="phead"><h1>Сейф</h1><span class="sp"></span><button data-mail>${ico('mail', 18)} Подключить почту</button><button class="primary" data-add>${ico('plus', 18)} Добавить ключ</button></div><p class="hint lead">Ключи и токены от ваших сервисов: 1С, Битрикс24, amoCRM, Google, почта. Они лежат зашифрованными на вашем сервере. Увидеть ключ после сохранения нельзя никому — ни вам, ни нейросети: она подключает агентов только по имени ключа. Поэтому в чат ключи не пишем никогда.</p><div class="aibox"></div><div class="kl"><p class="hint">Открываю сейф…</p></div></section>`); root.append(el);
   const users = (key) => app.canvas.nodes.filter((n) => (n.connections || []).some((c) => c.key === key)).map((n) => app.canvas.item(n.agent_id)?.name).filter(Boolean);
   const load = async () => {
     let L; try { L = (await api('GET', '/keys')).items; } catch (e) { $('.kl', el).innerHTML = `<p class="ferr">${esc(e.message)}</p>`; return; }
@@ -65,11 +65,12 @@ function gauge() {
     + `<path d="M${pt(Math.PI, R)}A${R} ${R} 0 0 1 ${pt(0, R)}L${pt(0, r)}A${r} ${r} 0 0 0 ${pt(Math.PI, r)}Z" fill="url(#${id}s)" pointer-events="none"/>`
     + `<g class="needle"><path d="M100 95.5L20 100l80 4.5z" fill="#3b4047"/></g><circle cx="100" cy="100" r="11" fill="url(#${id}h)" stroke="#5f656c"/><circle class="tip" cx="100" cy="100" r="4"/></svg>`;
 }
-function jar() {
-  const id = 'j' + ++gid;
+function jar(kind) {
+  const id = 'j' + ++gid, t = jarText(0, kind), tx = (cls, y, w, v) => `<text class="jt ${cls}" x="60" y="${y}" text-anchor="middle" font-weight="700" fill="#fff" stroke="#1d2329" stroke-width="2.4" stroke-linejoin="round" paint-order="stroke" style="font-variant-numeric:tabular-nums"><tspan class="w" x="60" font-size="7.5">${w}</tspan><tspan class="n" x="60" dy="11" font-size="10.5">${v}</tspan></text>`;
   return `<svg class="jar" viewBox="0 0 120 146" aria-hidden="true"><defs><linearGradient id="${id}b" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#848a91"/><stop offset=".22" stop-color="#eceef0"/><stop offset=".55" stop-color="#b6bbc1"/><stop offset="1" stop-color="#787e85"/></linearGradient><linearGradient id="${id}g" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#b7c4d1" stop-opacity=".55"/><stop offset=".22" stop-color="#eef2f6" stop-opacity=".25"/><stop offset=".78" stop-color="#e3e9ef" stop-opacity=".2"/><stop offset="1" stop-color="#a9b7c5" stop-opacity=".55"/></linearGradient><linearGradient id="${id}l" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--lv-hi)"/><stop offset=".1" style="stop-color:var(--lv)"/><stop offset="1" style="stop-color:color-mix(in srgb,var(--lv) 72%,#000)"/></linearGradient><clipPath id="${id}c"><rect x="20" y="31" width="80" height="88" rx="13"/></clipPath></defs>`
     + `<rect x="18" y="29" width="84" height="92" rx="15" fill="url(#${id}g)" stroke="#a9afb5" stroke-width="1.5"/>`
     + `<g clip-path="url(#${id}c)"><g class="liq"><path class="wave back" d="M-60 6q15 4 30 0t30 0t30 0t30 0t30 0t30 0t30 0t30 0V150H-60z" style="fill:var(--lv-hi)" opacity=".7"/><path class="wave" d="M-60 6q15-4 30 0t30 0t30 0t30 0t30 0t30 0t30 0t30 0V150H-60z" fill="url(#${id}l)"/></g></g>`
+    + tx('jt-top', 43, t.topWord, t.topNum) + tx('jt-low', 101, t.lowWord, t.lowNum)
     + `<path d="M28 40v70" stroke="#fff" stroke-opacity=".7" stroke-width="5" stroke-linecap="round"/><path d="M84 50h9M84 66h9M84 82h9M84 98h9" stroke="#c3cbd3" stroke-width="2" stroke-linecap="round"/>`
     + `<rect x="24" y="22" width="72" height="10" rx="3" fill="url(#${id}b)"/><rect x="20" y="5" width="80" height="20" rx="8" fill="url(#${id}b)" stroke="#767c83" stroke-width=".8"/><rect x="23" y="6.5" width="74" height="5" rx="2.5" fill="#fff" opacity=".4"/>`
     + `<path d="M30 20l3-7M36 20l3-7M42 20l3-7" stroke="#4a5057" stroke-width="2" stroke-linecap="round"/><rect x="63" y="11" width="28" height="10" rx="5" fill="#2c3136"/><circle class="led" cx="70" cy="16" r="2.3"/><circle class="led" cx="77" cy="16" r="2.3"/><circle class="led" cx="84" cy="16" r="2.3"/>`
@@ -84,7 +85,7 @@ export function serverView(root) {
   const set = (m, p, val, sub) => {
     const e = $(`[data-m="${m}"]`, el); if (!e) return; p = Math.max(0, Math.min(100, Math.round(p || 0))); e.className = 'meter lv-' + LVN[LV(p)]; $('.val', e).textContent = val; $('.sub', e).textContent = sub;
     const n = $('.needle', e); if (n) { n.style.transform = `rotate(${(180 * p) / 100}deg)`; $$('.seg', e).forEach((s) => s.classList.toggle('dim', p / 100 <= +s.dataset.from)); }
-    const q = $('.liq', e); if (q) q.style.transform = `translateY(${(25 + (1 - p / 100) * 88).toFixed(1)}px)`;
+    const q = $('.liq', e); if (q) { const t = jarText(p, e.dataset.k); $('.jt-top .n', e).textContent = t.topNum; $('.jt-low .n', e).textContent = t.lowNum; } if (q) q.style.transform = `translateY(${(25 + (1 - p / 100) * 88).toFixed(1)}px)`;
   };
   const pc = (u, all) => (all ? Math.round((100 * u) / all) : 0);
   const trio = (k, x) => { // процессор, память, диск одного сервера
@@ -92,7 +93,7 @@ export function serverView(root) {
     if (x.mem) { const r = pc(x.mem.used, x.mem.total); set(k + 'ram', r, r + ' %', `${SAY.ram[LV(r)]} · ${gb(x.mem.used)} из ${gb(x.mem.total)}`); }
     if (x.disk) { const d = pc(x.disk.used, x.disk.total); set(k + 'disk', d, d + ' %', `${SAY.disk[LV(d)]} · свободно ${gb(x.disk.total - x.disk.used)}`); }
   };
-  const T3 = (k, x) => [[k + 'cpu', 'Процессор', gauge], [k + 'ram', 'Оперативная память', gauge], ...(x.disk ? [[k + 'disk', 'Диск', jar]] : [])];
+  const T3 = (k, x) => [[k + 'cpu', 'Процессор', gauge], [k + 'ram', 'Оперативная память', gauge], ...(x.disk ? [[k + 'disk', 'Диск', () => jar('disk')]] : [])];
   const load = async () => {
     let s; try { s = await api('GET', '/server'); } catch (e) { sig = ''; $('.sv', el).innerHTML = `<p class="ferr">${esc(e.message)}</p>`; return; }
     const O = s.servers || [], subs = [...s.quota.map((q, i) => ['q' + i, `Лимит ${({ openai: 'ChatGPT', anthropic: 'Claude' }[q.provider] || q.provider)}${q.window ? ' · ' + q.window : ''}`, jar]), ...(s.spend ? [['spend', 'Расход по API', jar]] : [])];
@@ -100,7 +101,7 @@ export function serverView(root) {
     const key = G.map((g) => g.id + ':' + g.M.map((m) => m[0]).join(',') + (g.err ? '!' : '')).join('|');
     if (key !== sig) {
       sig = key;
-      $('.sv', el).innerHTML = `<div class="groups">${G.map((g) => `<section class="grp" data-g="${g.id}" style="--n:${Math.max(g.M.length, g.err ? 2 : 1)}">${g.title ? `<div class="gh"><b>${esc(g.title)}</b><span class="hint" data-gsub></span>${g.sid ? `<span class="sp"></span><button class="sm ghost" data-rm="${esc(g.sid)}">Убрать</button>` : ''}</div>` : ''}${g.err ? '<div class="meter gerr"><p class="ferr" data-gerr></p><p class="hint">Нейросеть: <code>canvas server list</code> — команда датчика для этого сервера.</p></div>' : `<div class="dash">${g.M.map(([id, t, f]) => `<article class="meter" data-m="${id}"><header>${esc(t)}</header><div class="vis">${f()}</div><b class="val">—</b><p class="sub"></p></article>`).join('')}</div>`}</section>`).join('')}</div>
+      $('.sv', el).innerHTML = `<div class="groups">${G.map((g) => `<section class="grp" data-g="${g.id}" style="--n:${Math.max(g.M.length, g.err ? 2 : 1)}">${g.title ? `<div class="gh"><b>${esc(g.title)}</b><span class="hint" data-gsub></span>${g.sid ? `<span class="sp"></span><button class="sm ghost" data-rm="${esc(g.sid)}">Убрать</button>` : ''}</div>` : ''}${g.err ? '<div class="meter gerr"><p class="ferr" data-gerr></p><p class="hint">Нейросеть: <code>canvas server list</code> — команда датчика для этого сервера.</p></div>' : `<div class="dash">${g.M.map(([id, t, f]) => `<article class="meter" data-m="${id}" data-k="${/disk$/.test(id) ? 'disk' : 'use'}"><header>${esc(t)}</header><div class="vis">${f()}</div><b class="val">—</b><p class="sub"></p></article>`).join('')}</div>`}</section>`).join('')}</div>
         <div class="dash2"><div class="panel"><div class="ph"><b>Последние 15 минут${O.length ? ' · этот сервер' : ''}</b><span class="sp"></span><p class="legend"><span class="g-cpu">процессор</span><span class="g-mem">память</span></p></div><svg class="graph" viewBox="0 0 520 90" preserveAspectRatio="none" role="img" aria-label="Загрузка процессора и памяти за 15 минут"></svg><p class="hint gwait">Собираю данные — график появится через полминуты.</p></div><div class="panel"><div class="ph"><b>Службы</b></div><ul class="svc"></ul></div></div>`;
       $$('[data-rm]', el).forEach((b) => { b.onclick = async () => { const x = O.find((o) => o.id === b.dataset.rm); if (x && await ask('Убрать сервер?', `«${x.name}» (${x.addr}) пропадёт с «Сервера». Датчик на том сервере останется — его можно убрать там.`, 'Убрать')) { await api('DELETE', '/servers/' + x.id).catch((e) => toast(e.message, 'bad')); sig = ''; load(); } }; });
     }

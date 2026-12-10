@@ -12,8 +12,8 @@ case "$NODE" in /root/*|/home/*) echo "node лежит в домашней па�
 "$NODE" -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit(a>24||(a===24&&b>=11)?0:1)' || { echo "нужен Node 24.11 или новее, сейчас $("$NODE" -v)"; exit 1; }
 # Программу node не должен менять никто, кроме root: иначе агент подменит её и получит ключ холста
 [ "$(stat -c %U "$NODE")" = root ] || { echo "владелец $NODE не root — исправьте: chown root:root $NODE"; exit 1; }
-# PDF-счета из Телеграма агент читает текстом: pdftotext из poppler-utils
-command -v pdftotext >/dev/null || { DEBIAN_FRONTEND=noninteractive apt-get install -y -qq poppler-utils >/dev/null 2>&1 || { apt-get update -qq >/dev/null 2>&1 && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq poppler-utils >/dev/null 2>&1; } || echo "не удалось поставить poppler-utils: PDF из Телеграма агент не прочитает"; }
+# PDF из ответов сервисов агент читает текстом: pdftotext из poppler-utils
+command -v pdftotext >/dev/null || { DEBIAN_FRONTEND=noninteractive apt-get install -y -qq poppler-utils >/dev/null 2>&1 || { apt-get update -qq >/dev/null 2>&1 && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq poppler-utils >/dev/null 2>&1; } || echo "не удалось поставить poppler-utils: PDF из ответов сервисов агент не прочитает"; }
 # Датчик других серверов на «Сервере»: холст ходит к ним по SSH своим ключом (ssh и ssh-keygen из openssh-client)
 command -v ssh-keygen >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get install -y -qq openssh-client >/dev/null 2>&1 || echo "нет openssh-client: другие серверы на «Сервере» не будут видны"
 # Изоляция агентов — Paperclip Runner. Paperclip 2026.11 при запуске узнаёт glibc с пределом 1 с, пока грузит свои модули;

@@ -3,7 +3,7 @@
 // пожелания, строит нейросеть. Ученику оставлены выключатели (стоп-кран), задача агенту и ключи в сейф.
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import crypto from 'node:crypto'; import { fileURLToPath } from 'node:url';
 import { Store, draftId } from './store.mjs'; import { Paperclip, PaperclipError, AIKEY, repairLegacy } from './paperclip.mjs'; import { Engine, journal } from './engine.mjs'; import { Host } from './host.mjs';
-import { Bad, str, opt, ID, areaSpot, nodeSpot } from './util.mjs'; import { builderRoutes } from './builder.mjs'; import { KINDS, parse as keyParse, check as keyCheck } from './keys.mjs'; import { Handoffs } from './handoff.mjs'; import { Connector } from './connect.mjs'; import { AiLogin } from './ai.mjs'; import { Schedules } from './schedule.mjs'; import { Servers } from './servers.mjs'; import { runCheck, budget } from './check.mjs'; import { Telegram } from './telegram.mjs'; import { Crm } from './crm.mjs';
+import { Bad, str, opt, ID, areaSpot, nodeSpot } from './util.mjs'; import { builderRoutes, silent } from './builder.mjs'; import { KINDS, parse as keyParse, check as keyCheck } from './keys.mjs'; import { Handoffs } from './handoff.mjs'; import { Connector } from './connect.mjs'; import { AiLogin } from './ai.mjs'; import { Schedules } from './schedule.mjs'; import { Servers } from './servers.mjs'; import { runCheck, budget } from './check.mjs'; import { Crm } from './crm.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url)), ROOT = path.resolve(HERE, '..');
 const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.json': 'application/json; charset=utf-8', '.woff2': 'font/woff2', '.md': 'text/markdown; charset=utf-8' };
@@ -19,7 +19,7 @@ const KEYNAME = /^[a-zA-Z0-9_.-]{2,120}$/;
 // Пауза перед следующей попыткой входа после n ошибок подряд: до 5 — без паузы, дальше 1, 2, 4, 8, 16, 30 с
 export const loginPause = (n) => (n < 5 ? 0 : Math.min(1000 * 2 ** (n - 5), 30000));
 
-export function createApp({ store, pc, engine, host, themesDir = path.join(ROOT, 'themes'), webDir = path.join(ROOT, 'web'), guideFile = path.join(ROOT, 'docs', 'BUILDER.md'), secure = false, setupFile = '', builderFile = '', handoffs = null, onTelegram = null, onCrm = null, servers = null, root = ROOT }) {
+export function createApp({ store, pc, engine, host, themesDir = path.join(ROOT, 'themes'), webDir = path.join(ROOT, 'web'), guideFile = path.join(ROOT, 'docs', 'BUILDER.md'), secure = false, setupFile = '', builderFile = '', handoffs = null, onCrm = null, servers = null, root = ROOT }) {
   const fails = new Map(); // логин+адрес → {n, until}
   if (!store.one('select id from users limit 1') && !store.meta('setup')) {
     const code = crypto.randomBytes(12).toString('base64url'); store.meta('setup', crypto.createHash('sha256').update(code).digest('hex'));
@@ -44,13 +44,22 @@ export function createApp({ store, pc, engine, host, themesDir = path.join(ROOT,
   const area = (id) => { const a = store.one('select * from areas where id=?', id); if (!a) throw new Bad('Такой области нет', 404); return a; };
   // Карточку ставим в свободное место области; область при нужде растёт вниз
   const placeIn = (areaId) => { if (!areaId) return { x: 0, y: 0 }; const a = area(areaId), s = nodeSpot(a, store.all('select * from nodes')); if (s.need > a.h) store.saveArea({ ...a, h: s.need }); return { x: s.x, y: s.y }; };
-  const connector = new Connector({ store, pc, engine }), ai = new AiLogin({ store, pc, engine }), sched = new Schedules({ store, pc, engine }), tg = new Telegram({ store, pc, engine, connector }), crm = new Crm({ store, pc, engine, connector });
-  onTelegram?.(tg); onCrm?.(crm);
+  // Новый холст (ни областей, ни карточек) получает заготовку: область «Продажи» и в ней черновик «Поисковик» — для шага «Первый агент».
+  // Один раз: после этого, даже если ученик всё удалил, не возвращаем
+  const starter = () => {
+    if (store.meta('starter')) return; store.meta('starter', '1');
+    if (store.one('select 1 x from areas') || store.one('select 1 x from nodes')) return;
+    const a = store.saveArea({ title: 'Продажи', note: '', ...areaSpot([], 560, 320), w: 560, h: 320, status: 'draft' }, 'холст'), pos = placeIn(a.id);
+    const n = store.saveNode({ agent_id: draftId(), area_id: a.id, ...pos, name: 'Поисковик', title: 'Ищет компании', brief: '', icon: 'robot' });
+    store.run('update nodes set by=? where agent_id=?', 'холст', n.agent_id); store.log('холст', 'заготовка: область «Продажи» и черновик «Поисковик»', a.title);
+  };
+  const connector = new Connector({ store, pc, engine }), ai = new AiLogin({ store, pc, engine }), sched = new Schedules({ store, pc, engine }), crm = new Crm({ store, pc, engine, connector });
+  onCrm?.(crm);
   engine.after?.('slow', () => connector.ownAll().catch(() => {})); // старые подключения, открытые всей компании
   servers ||= new Servers({ store, dataDir: path.dirname(builderFile || setupFile || path.join(ROOT, 'data', '-')) });
   const version = (() => { try { return JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version; } catch { return '?'; } })();
-  const check = () => runCheck({ engine, host, pc, servers, connector, tg, root, store });
-  const ctx = { store, pc, engine, known, card, area, placeIn, Bad, handoffs, connector, ai, sched, tg, crm, servers, check, version };
+  const check = () => runCheck({ engine, host, pc, servers, connector, root, store });
+  const ctx = { store, pc, engine, known, card, area, placeIn, Bad, handoffs, connector, ai, sched, crm, servers, check, version };
   engine.after?.('slow', () => sched.heal(engine.s?.routines).catch(() => {}));
 
   // --- вход ---
@@ -62,7 +71,7 @@ export function createApp({ store, pc, engine, host, themesDir = path.join(ROOT,
     const login = str(c.body.login, 40, 'логин').toLowerCase(); if (!/^[a-z0-9._-]+$/.test(login)) throw new Bad('Логин: латиница, цифры, точка, дефис');
     if (String(c.body.password || '').length < 10) throw new Bad('Пароль: не короче 10 знаков');
     const u = store.addUser(login, str(c.body.name || login, 60, 'имя'), String(c.body.password)); store.meta('setup', ''); if (setupFile) fs.rmSync(setupFile, { force: true });
-    setCookie(c.res, store.openSession(u.id), 14 * 86400); store.log(u.name, 'создан вход владельца'); return { ok: true };
+    setCookie(c.res, store.openSession(u.id), 14 * 86400); store.log(u.name, 'создан вход владельца'); starter(); return { ok: true };
   }, true);
   on('POST', /^\/api\/login$/, (c) => {
     // Подбор пароля: после 5 ошибок подряд — пауза между попытками, растёт до 30 с. Навсегда не запирает: владелец с верным
@@ -143,13 +152,6 @@ export function createApp({ store, pc, engine, host, themesDir = path.join(ROOT,
   on('POST', /^\/api\/schedules\/([^/]+)\/(on|off)$/, async (c) => { const r = await sched.set(c.id, c.m[2] === 'on', c.user.name, Bad); store.changed(); return r; });
   on('DELETE', /^\/api\/schedules\/([^/]+)$/, async (c) => { const r = await sched.remove(c.id, c.user.name, Bad); store.changed(); return r; });
   // Вход в ChatGPT: ученик входит по коду на странице OpenAI, холст привязывает агентов
-  // Телеграм-группа → агент: бот, группа и приём настраивает человек в разделе «Телеграм»
-  on('GET', /^\/api\/telegram$/, () => tg.view());
-  on('POST', /^\/api\/telegram\/connect$/, async (c) => { const r = await tg.connect(String(c.body.agentId || ''), String(c.body.key || ''), c.user.name, Bad); store.changed(); return r; });
-  on('POST', /^\/api\/telegram\/disconnect$/, async (c) => { const r = await tg.disconnect(c.user.name, Bad); store.changed(); return r; });
-  on('POST', /^\/api\/telegram\/chats$/, () => tg.chats(Bad));
-  on('POST', /^\/api\/telegram\/chat$/, (c) => tg.setChat(String(c.body.chatId || ''), String(c.body.title || ''), c.user.name, Bad));
-  on('POST', /^\/api\/telegram\/(on|off)$/, (c) => tg.setOn(c.m[1] === 'on', c.user.name, Bad));
   // CRM-демо: доска лидов; агентам колонок задачи ставит холст, письмо отправляет только человек
   on('GET', /^\/api\/crm$/, () => crm.view());
   on('POST', /^\/api\/crm\/leads$/, (c) => crm.add(c.body, c.user.name));
@@ -177,9 +179,17 @@ export function createApp({ store, pc, engine, host, themesDir = path.join(ROOT,
   // Последняя задача агента и его итог (последний комментарий агента) — для вкладки «Сейчас»
   on('GET', /^\/api\/agents\/([^/]+)\/last$/, async (c) => {
     known(c.id); const t = (i) => Date.parse(i.completedAt || i.updatedAt || i.createdAt || 0) || 0;
-    const i = (await pc.issues()).filter((x) => x.assigneeAgentId === c.id && x.status !== 'cancelled').sort((x, y) => t(y) - t(x))[0]; if (!i) return { task: null };
-    let result = ''; try { const cm = await pc.comments(i.id); result = String(cm.filter((x) => x.authorAgentId === c.id).at(-1)?.body || ''); } catch { /* без итога */ }
-    return { task: { key: i.identifier, title: i.title, status: i.status, at: i.completedAt || i.updatedAt || null, result: result.slice(0, 6000) } };
+    const mine = (await pc.issues()).filter((x) => x.assigneeAgentId === c.id && x.status !== 'cancelled').sort((x, y) => t(y) - t(x));
+    const i = mine.find((x) => ['in_review', 'blocked'].includes(x.status)) || mine[0]; if (!i) return { task: null };
+    let result = '', noAnswer = false; try { const cm = await pc.comments(i.id); result = String(cm.filter((x) => x.authorAgentId === c.id).at(-1)?.body || ''); noAnswer = silent(i, cm, c.id); } catch { /* без итога */ }
+    return { task: { key: i.identifier, title: i.title, status: i.status, at: i.completedAt || i.updatedAt || null, result: result.slice(0, 6000), noAnswer } };
+  });
+  // Задача ждёт человека (на приёмке или остановлена): «Принять» — готово, «Закрыть» — отменена. Другие задачи не трогаем
+  on('POST', /^\/api\/agents\/([^/]+)\/task-close$/, async (c) => {
+    known(c.id); const status = c.body.status === 'cancelled' ? 'cancelled' : 'done', i = await pc.issue(str(c.body.key, 40, 'задача'));
+    if (i.assigneeAgentId !== c.id) throw new Bad('Это задача другого агента', 409);
+    if (!['in_review', 'blocked'].includes(i.status)) throw new Bad('Задача уже не ждёт человека — обновите карточку', 409);
+    await pc.updateIssue(i.id, { status }); store.log(c.user.name, status === 'done' ? 'Задача принята' : 'Задача закрыта', `${i.identifier} · ${i.title}`.slice(0, 160)); store.changed(); return { ok: true, status };
   });
   on('GET', /^\/api\/agents\/([^/]+)\/instruction$/, async (c) => { known(c.id); return { ...(await pc.instruction(c.id)), revisions: store.revisions(c.id) }; });
   on('GET', /^\/api\/revisions\/(\d+)$/, (c) => store.one('select * from revisions where id=?', +c.id) || (() => { throw new Bad('Нет такой версии', 404); })());
@@ -315,10 +325,13 @@ export function cleanTheme(t) {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const E = process.env, dataDir = E.CANVAS_DATA || path.join(ROOT, 'data'), port = +(E.CANVAS_PORT || 3200);
   const store = new Store(path.join(dataDir, 'canvas.sqlite')), pc = new Paperclip({ url: E.PAPERCLIP_URL || 'http://127.0.0.1:3100', keyFile: E.PAPERCLIP_KEY_FILE || path.join(dataDir, 'paperclip.key'), company: E.PAPERCLIP_COMPANY || '' });
-  const engine = new Engine(pc), host = new Host({ backupDir: E.CANVAS_BACKUP_DIR || '' }), handoffs = new Handoffs({ store, pc, engine });
+  const engine = new Engine(pc), host = new Host({ backupDir: E.CANVAS_BACKUP_DIR || '/var/backups/agents' }), handoffs = new Handoffs({ store, pc, engine });
   engine.after('slow', () => handoffs.tick());
+  // 0.4.8: Телеграма в холсте больше нет (решение 10.12). Приём из группы, настроенный до обновления, снимаем один раз;
+  // ключ бота в Сейфе и подключение у агента остаются — их ученик убирает сам, если не нужны
+  if (store.meta('telegram')) { store.meta('telegram', ''); store.log('холст', 'Приём из Телеграма снят: в 0.4.8 раздела «Телеграм» нет'); }
   // Один раз после запуска: агентам холста запасного пути (до 0.4.3) — флаг доверия, иначе они не проходят самопроверку
   let repaired = false; engine.after('fast', async () => { if (repaired) return; repaired = true; const L = await repairLegacy(pc, engine.s.agents, (id) => store.node(id)?.kind === 'agent'); if (L.length) store.log('холст', 'агентам дописан флаг доверия песочницы', L.join(', ')); });
-  createApp({ store, pc, engine, host, handoffs, onTelegram: (tg) => engine.after('slow', () => tg.tick()), onCrm: (crm) => engine.after('slow', () => crm.tick()), secure: E.CANVAS_SECURE === '1', setupFile: path.join(dataDir, 'setup-code.txt'), builderFile: path.join(dataDir, 'builder.token') }).listen(port, '127.0.0.1', () => console.log(`холст: http://127.0.0.1:${port}`));
+  createApp({ store, pc, engine, host, handoffs, onCrm: (crm) => engine.after('slow', () => crm.tick()), secure: E.CANVAS_SECURE === '1', setupFile: path.join(dataDir, 'setup-code.txt'), builderFile: path.join(dataDir, 'builder.token') }).listen(port, '127.0.0.1', () => console.log(`холст: http://127.0.0.1:${port}`));
   engine.start();
 }

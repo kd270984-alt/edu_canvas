@@ -7,6 +7,9 @@ import { str, opt, areaSpot } from './util.mjs'; import { writes, live } from '.
 const WHO = 'нейросеть';
 const EFFORT = ['low', 'medium', 'high'];
 
+// Агент закрыл задачу (на приёмке, готово, остановлена), а итогового ответа не написал: непонятно, сделал ли он что-то. Задача в работе — не в счёт
+export const NO_ANSWER = 'агент не написал ответ';
+export const silent = (issue, comments, agentId) => ['in_review', 'done', 'blocked'].includes(issue.status) && !comments.some((x) => x.authorAgentId && (!agentId || x.authorAgentId === agentId) && String(x.body || '').trim());
 export function builderRoutes(on, { store, pc, engine, known, card, area, placeIn, Bad, handoffs, guide, connector, ai, sched, crm, servers, check }) {
   const say = (text, target = null) => store.event(text, target);
   const agentView = (a) => { const n = store.node(a.id) || {}; return { id: a.id, kind: 'agent', name: a.name, title: a.title, area_id: n.area_id || null, brief: n.brief || '', state: a.state, on: a.state !== 'off', reason: a.reason || '', engine: a.engine, model: a.model, effort: a.effort, search: !!a.search, ai: a.ai, aiWay: a.aiWay, queue: a.queue, task: a.task, connections: (n.connections || []).map((c) => ({ ...c, write: !writes(c.methods).length ? 'нет' : live(c) === 'GET' ? 'ждёт разрешения ученика' : 'разрешена учеником' })), schedules: (a.schedules || []).map((x) => ({ id: x.id, when: x.when, title: x.title, text: x.text, on: x.on, next: x.next })) }; };
@@ -14,6 +17,7 @@ export function builderRoutes(on, { store, pc, engine, known, card, area, placeI
     const c = store.canvas(), live = engine.view(), keys = await pc.secrets().catch(() => []);
     return {
       company: store.meta('title') || pc.companyName || '',
+      about: pc.companyAbout || '',
       areas: c.areas.map((a) => ({ id: a.id, title: a.title, note: a.note, status: a.status, by: a.by })),
       cards: [
         ...c.nodes.filter((n) => n.kind === 'draft').map((n) => ({ id: n.agent_id, kind: 'draft', name: n.name, title: n.title, area_id: n.area_id, brief: n.brief, by: n.by })),
@@ -23,7 +27,6 @@ export function builderRoutes(on, { store, pc, engine, known, card, area, placeI
       wishes: c.notes.filter((n) => n.status === 'open' && n.by !== WHO).map((n) => ({ id: n.id, target: n.target, target_id: n.target_id, text: n.text, at: n.at })),
       keys: keys.map((k) => ({ key: k.key, name: k.name, description: k.description })),
       openaiKey: await ai?.both().then((x) => (x.api ? 'есть' : x.mine ? 'не работает' : 'нет')).catch(() => 'не известно'),
-      telegram: (() => { const t = JSON.parse(store.meta('telegram') || '{}'); return t.agentId ? { bot: t.bot, agent: t.agentId, chatId: t.chatId, chat: t.chatTitle, on: !!t.on } : null; })(),
       paperclip: live.error ? 'не отвечает: ' + live.error : 'работает',
     };
   };
@@ -117,7 +120,14 @@ export function builderRoutes(on, { store, pc, engine, known, card, area, placeI
   on('POST', /^\/api\/b\/agents\/([^/]+)\/check$/, async (c) => { known(c.id); return connector.test(c.id, String(c.body.service || ''), c.body.path !== undefined ? { path: String(c.body.path), query: c.body.query } : null, Bad); });
   // Пробная задача: проверить агента и показать ученику результат
   on('POST', /^\/api\/b\/agents\/([^/]+)\/task$/, async (c) => { const a = known(c.id); const i = await pc.createIssue({ title: str(c.body.title, 200, 'что сделать'), description: String(c.body.text || '').slice(0, 20000), assigneeAgentId: c.id, status: 'todo' }); store.log(WHO, 'поставлена задача', `${i.identifier} · ${a.name}`, c.id); say(`Дала «${a.name}» пробную задачу ${i.identifier}`, c.id); await engine.refresh(); return { key: i.identifier, id: i.id }; });
-  on('GET', /^\/api\/b\/tasks\/([^/]+)$/, async (c) => { const i = await pc.issue(c.id); const com = await pc.comments(i.id).catch(() => []); return { key: i.identifier, title: i.title, status: i.status, agent: i.assigneeAgentId, comments: com.slice(-5).map((x) => ({ at: x.createdAt, by: x.authorAgentId ? 'агент' : 'человек', text: String(x.body || '').slice(0, 4000) })) }; });
+  // Только по слову ученика: задача ждёт человека — принять (done) или закрыть (cancelled)
+  on('POST', /^\/api\/b\/tasks\/([^/]+)\/(done|cancelled)$/, async (c) => {
+    const i = await pc.issue(c.id); if (!i.assigneeAgentId || !engine.view().agents.some((a) => a.id === i.assigneeAgentId)) throw new Bad(`Задача ${i.identifier} не у агента холста`, 409);
+    if (!['in_review', 'blocked'].includes(i.status)) throw new Bad(`Задача ${i.identifier} не ждёт человека (${i.status})`, 409);
+    await pc.updateIssue(i.id, { status: c.m[2] }); store.log(WHO, c.m[2] === 'done' ? 'Задача принята' : 'Задача закрыта', `${i.identifier} · ${i.title}`.slice(0, 160)); store.changed(); return { key: i.identifier, status: c.m[2] };
+  });
+  on('GET', /^\/api\/b\/tasks\/([^/]+)$/, async (c) => { const i = await pc.issue(c.id); let com = [], known_ = true; try { com = await pc.comments(i.id); } catch { known_ = false; } const quiet = known_ && silent(i, com, i.assigneeAgentId), list = com.slice(-5).map((x) => ({ at: x.createdAt, by: x.authorAgentId ? 'агент' : 'человек', text: String(x.body || '').slice(0, 4000) }));
+    return { key: i.identifier, title: i.title, status: i.status, agent: i.assigneeAgentId, noAnswer: quiet, comments: quiet ? [...list, { at: null, by: 'холст', text: NO_ANSWER + ': попроси агента написать итог или посмотри задачу вместе с учеником' }] : list }; });
 
   // --- связи: замысел ученика нейросеть делает настоящей передачей работы ---
   on('PUT', /^\/api\/b\/links$/, (c) => {
@@ -158,6 +168,10 @@ export function builderRoutes(on, { store, pc, engine, known, card, area, placeI
   on('POST', /^\/api\/b\/crm\/leads$/, (c) => { const l = crm.add(c.body, WHO); say(`CRM: добавила карточку «${l.company}»`); return l; });
   on('PUT', /^\/api\/b\/crm\/agents$/, (c) => { const stage = String(c.body.stage || ''); if (!['check', 'analysis', 'letter'].includes(stage)) throw new Bad('Колонка: check, analysis или letter'); const id = str(c.body.agentId, 64, 'агент'); crm.configure({ agents: { [stage]: id } }, WHO); return crm.brief(); });
   on('PUT', /^\/api\/b\/crm\/mail$/, (c) => { crm.configure({ mail: { agentId: str(c.body.agentId, 64, 'агент'), service: opt(c.body.service, 80) } }, WHO); return crm.brief(); });
+  on('DELETE', /^\/api\/b\/crm\/leads\/(\d+)$/, (c) => {
+    const L = crm.row(c.id); if (L.by !== WHO || ['wait', 'replied'].includes(L.stage)) throw new Bad('Эту карточку убирает ученик кнопкой «Удалить» в карточке CRM: она добавлена не нейросетью или письмо уже ушло', 409);
+    const r = crm.remove(c.id, WHO); say('CRM: убрала лишнюю карточку'); return r;
+  });
   on('POST', /^\/api\/b\/crm\/start$/, () => { const r = crm.start(WHO); if (r.moved) say(`CRM: запущено карточек — ${r.moved}`); return r; });
   void handoffs;
 }

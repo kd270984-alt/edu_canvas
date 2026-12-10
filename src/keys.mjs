@@ -53,7 +53,9 @@ export function parse(kind, b, Bad) {
   }
   if (kind === 'onec') {
     const u = httpsUrl(T(b.url, 600), Bad, 'Адрес 1С'); u.search = ''; u.hash = ''; let url = u.href.replace(/\/+$/, '');
-    if (!/\/odata\/standard\.odata$/i.test(url)) { if (/\/odata\/standard\.odata\//i.test(url)) url = url.replace(/(\/odata\/standard\.odata)\/.*$/i, '$1'); else throw new Bad('Нужен адрес стандартного интерфейса OData — он кончается на /odata/standard.odata, например https://msk1.1cfresh.com/a/sbm/1234567/odata/standard.odata'); }
+    // Адрес из браузера (…/1234567/ru/ или …/ru_RU/что-то) → адрес OData: режем язык и хвост, дописываем /odata/standard.odata
+    if (!/\/odata\/standard\.odata(\/|$)/i.test(url)) { const lg = u.pathname.match(/\/(?:ru|en|de|fr|es|it|uk|kk|be|az|hy|ka|ky|lv|lt|et|ro|tr|pl|bg|zh|vi|tg|uz|tk|mn)(?:[_-][A-Za-z]{2})?(?=\/|$)/i); if (lg) url = `${u.origin}${u.pathname.slice(0, lg.index)}`.replace(/\/+$/, '') + '/odata/standard.odata'; }
+    if (!/\/odata\/standard\.odata$/i.test(url)) { if (/\/odata\/standard\.odata\//i.test(url)) url = url.replace(/(\/odata\/standard\.odata)\/.*$/i, '$1'); else throw new Bad('Вставьте адрес базы из браузера — с /ru/ на конце, холст сам допишет нужное. Или адрес OData целиком: https://msk1.1cfresh.com/a/sbm/1234567/odata/standard.odata'); }
     const login = T(b.login, 200), pass = String(b.password ?? ''); if (!login || !pass) throw new Bad('Нужны логин и пароль пользователя 1С, которому открыт OData');
     if (login.includes(':')) throw new Bad('В логине 1С не должно быть двоеточия');
     return { value: `${login}:${pass}`, url, link: url.replace(/\/odata\/standard\.odata$/i, '/'), info: login };

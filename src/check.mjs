@@ -5,7 +5,7 @@ import { verify } from './release.mjs';
 const NAME = { openai: 'ChatGPT', anthropic: 'Claude' };
 export const pname = (p) => NAME[p] || p || 'нейросеть';
 
-export async function runCheck({ engine, host, pc, servers, connector, tg, root, store }) {
+export async function runCheck({ engine, host, pc, servers, connector, root, store }) {
   const out = [], add = (level, what, fix = '') => out.push({ level, what, fix });
   // 1. Paperclip и вход
   let health = null; try { health = await pc.health(); } catch { /* не отвечает */ }
@@ -35,9 +35,7 @@ export async function runCheck({ engine, host, pc, servers, connector, tg, root,
   if (h?.disk && pct(h.disk.used, h.disk.total) >= 90) add('bad', `Диск этого сервера занят на ${pct(h.disk.used, h.disk.total)} %`, 'освободить место: старые копии, журналы');
   if (h?.mem && pct(h.mem.used, h.mem.total) >= 90) add('warn', `Оперативная память занята на ${pct(h.mem.used, h.mem.total)} %`, 'меньше одновременных агентов или сервер побольше');
   for (const s of servers ? await servers.poll() : []) add(s.ok ? 'ok' : 'bad', s.ok ? `Сервер «${s.name}» отвечает` : `Сервер «${s.name}» (${s.host}): ${s.error}`, s.ok ? '' : 'canvas server list — команда установки датчика; адрес и порт SSH верны?');
-  // 5. Телеграм
-  const t = tg?.conf?.() || {}; if (t.on && t.agentId && !tg.conn(t)) add('bad', 'Приём из Телеграма включён, а бот у агента не подключён', 'ученик: раздел «Телеграм», шаг 1');
-  // 6. Код холста против выпуска
+  // 5. Код холста против выпуска
   const v = verify(root);
   if (v.missing) add('warn', 'Нет отпечатка выпуска (release.json): правки кода не видны', 'поставить холст заново из выпуска');
   else if (v.changed.length || v.added.length || v.gone.length) add('warn', `Код холста ${v.version} изменён вручную: ${[...v.changed, ...v.added.map((f) => f + ' (новый)'), ...v.gone.map((f) => f + ' (удалён)')].slice(0, 8).join(', ')}${v.changed.length + v.added.length + v.gone.length > 8 ? ' …' : ''}`, 'правки — на ответственности ученика: обновление холста их сотрёт; правила этой версии могут не описывать изменённое');

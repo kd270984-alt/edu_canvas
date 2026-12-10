@@ -16,6 +16,7 @@ const HELP = `canvas — работа нейросети-строителя с �
   canvas agent show ID                      агент целиком: инструкция, подключения, состояние
   canvas keys                               имена ключей в сейфе (сами ключи не видны никому)
   canvas task-status КЛЮЧ_ЗАДАЧИ            чем кончилась задача, ответы агента
+  canvas task-done КЛЮЧ | task-cancel КЛЮЧ  задача ждёт человека: принять или закрыть — только по слову ученика
   canvas handoffs                           последние передачи работы по связям
 
 Показывать ученику, что делаете (он видит строку на холсте)
@@ -41,7 +42,7 @@ const HELP = `canvas — работа нейросети-строителя с �
                                      По умолчанию — подписка. На ключ (и --ai api при стройке) — только после «да» ученика; ключ кладёт он сам в «Сейф»
   canvas agent connect ID --service "Битрикс24" --url https://… --key bitrix24 --auth path [--methods GET] [--per-minute 60] [--per-hour 1000] [--check "путь"] [--note "для чего"]
                                             ключ из формы сервиса (canvas keys: «подключать: …») — --url и --auth не нужны
-        --auth: bearer (токен), basic (логин:пароль, 1С), path (ключ в адресе, вебхук Битрикс24), path:bot (Телеграм),
+        --auth: bearer (токен), basic (логин:пароль, 1С), path (ключ в адресе, вебхук Битрикс24),
                 google (файл служебного аккаунта), smtp (почта: ключ «адрес:пароль приложения», --url не нужен у Яндекса,
                 Mail.ru и Gmail), header:Имя, query:имя, none.  --methods: по умолчанию только чтение GET (у почты — GET,POST:
                 отправку писем включает ученик тумблером «Отправка»);
@@ -77,6 +78,7 @@ CRM (демо: доска «Новые лиды → проверка → ана�
   canvas crm agent check|analysis|letter ID   какой агент работает в колонке: check — проверка безопасности, analysis — анализ, letter — письмо
   canvas crm mail ID [--service "Почта"]    чьё подключение почты отправляет письма и читает ответы
   canvas crm start                          запустить новые карточки (перенести в «Проверку безопасности»)
+  canvas crm remove CRM-N                   убрать карточку, которую ты добавил по ошибке (дубль, не та компания)
         Письма отправляет только ученик кнопкой на доске, и уходят они только на адрес его почты (демо); почту колонкам не подключай, связей между ними не рисуй; карточки дальше «Новых» не двигай
 
 Пожелания ученика
@@ -112,6 +114,7 @@ const RU = { run: 'работает', idle: 'ждёт задачу', ask: 'жд�
 function show(c) {
   const L = [], name = (id) => c.cards.find((x) => x.id === id)?.name || id, st = { draft: 'черновик', on: 'в работе', off: 'выключена' };
   L.push(`Холст «${c.company || 'без названия'}» · Paperclip ${c.paperclip}`);
+  L.push(c.about ? `О компании: ${c.about}` : 'О компании: описания нет — для писем агентов спроси ученика одним вопросом, чем занимается его дело');
   for (const a of [...c.areas, { id: null, title: 'Вне областей', status: '' }]) {
     const cards = c.cards.filter((x) => (x.area_id || null) === a.id); if (!a.id && !cards.length) continue;
     L.push('', `■ ${a.title}${a.id ? ` [${a.id}] · ${st[a.status] || a.status}` : ''}`); if (a.note) L.push('  описание: ' + a.note);
@@ -130,7 +133,6 @@ function show(c) {
   for (const w of c.wishes) L.push(`  #${w.id} (${w.target}${w.target_id ? ' ' + (name(w.target_id) || w.target_id) : ''}): ${w.text}`);
   L.push('', 'Ключ API OpenAI в сейфе: ' + ({ есть: 'есть (canvas agent ai ID api — только после «да» ученика)', 'не работает': 'не работает — ученик заменяет его в «Сейфе»', нет: 'нет (кладёт ученик сам: «Сейф» → «Ключ API OpenAI»)' }[c.openaiKey] || c.openaiKey || 'не известно'));
   L.push('Ключи в сейфе: ' + (c.keys.length ? c.keys.map((k) => `${k.key} (${k.name})`).join(', ') : 'пока нет'));
-  L.push('', c.telegram ? `Телеграм: бот @${c.telegram.bot} → ${name(c.telegram.agent)}${c.telegram.chat ? `, группа «${c.telegram.chat}» (chat_id ${c.telegram.chatId})` : ', группа не выбрана'}, приём ${c.telegram.on ? 'включён' : 'выключен'}. Настраивает ученик в разделе «Телеграм».` : 'Телеграм: не подключён (ученик подключает бота в разделе «Телеграм»).');
   return L.join('\n') + '\n';
 }
 
@@ -173,6 +175,7 @@ switch (cmd) {
     else if (sub === 'remove') out(await call('DELETE', `/schedules/${need(rest[0], 'ID расписания')}`));
     else fail('schedule add|set|on|off|remove'); break;
   case 'task': out(await call('POST', `/agents/${need(sub, 'ID агента')}/task`, { title: need(rest[0], 'что сделать'), text: f.text })); break;
+  case 'task-done': case 'task-cancel': { const r = await call('POST', `/tasks/${encodeURIComponent(need(sub, 'ключ задачи'))}/${cmd === 'task-done' ? 'done' : 'cancelled'}`, {}); out(f.json ? r : `${r.key}: ${r.status === 'done' ? 'принята' : 'закрыта'}\n`); break; }
   case 'task-status': { const t = await call('GET', `/tasks/${need(sub, 'ключ задачи')}`); out(f.json ? t : `${t.key} «${t.title}» · ${t.status}\n${t.comments.map((x) => `— ${x.by}: ${x.text}`).join('\n') || 'Ответов пока нет.'}\n`); break; }
   case 'handoffs': out(await call('GET', '/handoffs')); break;
   case 'link':
@@ -199,7 +202,8 @@ switch (cmd) {
     else if (sub === 'agent') { if (!['check', 'analysis', 'letter'].includes(rest[0])) fail('crm agent check|analysis|letter ID'); await call('PUT', '/crm/agents', { stage: rest[0], agentId: need(rest[1], 'ID агента') }); out('Агент назначен колонке.\n'); }
     else if (sub === 'mail') { await call('PUT', '/crm/mail', { agentId: need(rest[0], 'ID агента'), service: f.service }); out('Почта для писем и ответов выбрана. Отправку включает ученик: карточка агента → «Сейчас» → «Подключения» → тумблер «Отправка».\n'); }
     else if (sub === 'start') { const r = await call('POST', '/crm/start', {}); out(r.moved ? `Запущено карточек: ${r.moved}. Дальше работают агенты колонок.\n` : 'Новых карточек нет.\n'); }
-    else fail('crm | crm add | crm agent | crm mail | crm start'); break;
+    else if (sub === 'remove') { const n = String(need(rest[0], 'CRM-N')).replace(/^CRM-/i, ''); if (!/^\d+$/.test(n)) fail('crm remove CRM-N'); await call('DELETE', `/crm/leads/${n}`); out(`Карточка CRM-${n} убрана.\n`); }
+    else fail('crm | crm add | crm agent | crm mail | crm start | crm remove'); break;
   }
   case 'wish': if (sub !== 'done') fail('wish done ID "ответ"'); out(await call('POST', `/notes/${need(rest[0], 'ID пожелания')}/done`, { answer: need(rest[1], 'ответ') })); break;
   case 'note': out(await call('POST', '/notes', { target: need(sub, 'area|agent|link|canvas'), target_id: sub === 'canvas' ? '' : need(rest[0], 'ID'), text: need(sub === 'canvas' ? rest[0] : rest[1], 'текст') })); break;

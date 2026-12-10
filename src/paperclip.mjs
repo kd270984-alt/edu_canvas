@@ -38,9 +38,10 @@ export class Paperclip {
     return d;
   }
   list(x) { return Array.isArray(x) ? x : x?.items || x?.runs || x?.events || x?.issues || []; }
-  // Компания холста и её имя в Paperclip (имя — по умолчанию для шапки холста, пока ученик не назвал по-своему)
+  // Компания холста, её имя и описание в Paperclip (имя — по умолчанию для шапки холста, пока ученик не назвал по-своему;
+  // описание — «чем занимается» словами ученика из шага «Поставить Paperclip»: опора для писем агентов)
   async pickCompany() {
-    if (!this.company || this.companyName === undefined) { const c = this.list(await this.call('GET', '/companies')); if (!this.company) this.company = c.find((x) => x.status !== 'archived')?.id || ''; this.companyName = c.find((x) => x.id === this.company)?.name || ''; }
+    if (!this.company || this.companyName === undefined) { const c = this.list(await this.call('GET', '/companies')); if (!this.company) this.company = c.find((x) => x.status !== 'archived')?.id || ''; const me = c.find((x) => x.id === this.company); this.companyName = me?.name || ''; this.companyAbout = String(me?.description || '').trim(); }
     return this.company;
   }
   // Каким способом Paperclip может запускать агентов Codex: ['paperclip', 'legacy'] — есть Paperclip Runner (изоляция)

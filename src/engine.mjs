@@ -30,6 +30,13 @@ const why = (a) => { const e = a.lifecycleError || ''; if (/Authentication faile
 const MODEL = { codex_local: 'Codex', claude_local: 'Claude', kimi_local: 'Kimi', gemini_local: 'Gemini', process: 'своя программа' };
 // Окно лимита подписки по-русски: «5h limit» → «5 ч», «weekly» → «неделя»
 export function windowName(l) { const t = String(l || ''); const h = t.match(/(\d+)\s*h/i), d = t.match(/(\d+)\s*d/i); return h ? h[1] + ' ч' : /week|7\s*d/i.test(t) ? 'неделя' : d ? d[1] + ' дн' : /month/i.test(t) ? 'месяц' : t.slice(0, 20); }
+// Число для счётчика на карточке: до 1000 как есть, тысячи «110к», миллионы «1,1 м»
+export function short(n) {
+  n = Math.max(0, Math.round(Number(n) || 0)); if (n < 1000) return String(n);
+  const f = (v, u) => { const r = v < 10 ? Math.round(v * 10) / 10 : Math.round(v); return String(r).replace('.', ',') + u; };
+  if (n < 999500) return f(n / 1000, 'к');
+  return f(n / 1e6, ' м');
+}
 export function snapshot({ agents, runs, issues, costs, quota, error, at, routines = [], ai = null }) {
   const inReview = issues.filter((i) => i.status === 'in_review');
   const list = agents.filter((a) => a.status !== 'terminated').map((a) => {
@@ -42,6 +49,7 @@ export function snapshot({ agents, runs, issues, costs, quota, error, at, routin
       id: a.id, name: a.name, title: a.title || '', role: a.role || '', state: agentState(a, runs, issues), reason: why(a), unready: PREP.has(a.lifecycleState) && a.lifecycleState !== 'resuming',
       engine: MODEL[a.adapterType === 'paperclip_runner' ? (a.adapterConfig?.provider || 'codex') + '_local' : a.adapterType] || a.adapterType, model: a.adapterConfig?.model || '', effort: a.adapterConfig?.modelReasoningEffort || '', search: codex(a) ? a.adapterConfig?.search !== false : false, ai: codex(a) ? aiOk(a, ai) : null, aiWay: codex(a) && a.runtimeConfig?.aiConnection ? (a.runtimeConfig.aiConnection.method === 'api_key' ? 'api' : 'subscription') : null,
       task: cur ? { id: cur.id, key: cur.identifier, title: cur.title } : null,
+      done: issues.filter((i) => i.assigneeAgentId === a.id && i.status === 'done').length, tokens: c && (c.inputTokens || c.outputTokens) ? short((c.inputTokens || 0) + (c.outputTokens || 0)) : null,
       queue: mine.length, last: a.lastHeartbeatAt || null, budgetCents: a.budgetMonthlyCents || 0,
       cost: c ? { sub: c.subscriptionRunCount || 0, api: c.apiRunCount || 0, cents: c.costCents || 0, input: c.inputTokens || 0, cached: c.cachedInputTokens || 0, output: c.outputTokens || 0 } : null,
       manager: a.reportsTo || null, editable: a.adapterType !== 'process',

@@ -34,6 +34,16 @@ export function cleanSpec(x, Bad) {
   return { service, url: u ? u.href.replace(/\/$/, '') : '', auth, methods: methods.join(','), perMinute: rate(x.perMinute, R.minute), perHour: rate(x.perHour, R.hour), key: auth === 'none' ? '' : key, note: String(x.note || '').trim().slice(0, 400), check: mail ? '' : String(x.check || '').trim().slice(0, 300), scope: mail ? '' : String(x.scope || '').trim().slice(0, 300) };
 }
 
+// Ответ сервиса для ученика: HTML-страницу не показываем (только код и пояснение); у Google Таблиц — название таблицы и листов
+export function tidy(text, ok, sheets) {
+  const m = text.match(/^HTTP (\d{3})[^\n]*\n?([\s\S]*)$/); if (!m) return text; const [, code, body] = m, b = body.trim();
+  let j = null; try { j = JSON.parse(b); } catch {}
+  // без «Работает.» в начале: его дописывает canvas agent check, а карточка показывает меткой «работает»
+  if (ok && sheets && j) return `Таблица «${j.properties?.title || 'без названия'}», листы: ${(j.sheets || []).map((x) => x.properties?.title).filter(Boolean).join(', ') || 'нет'}`;
+  if (/^\s*<(!doctype|html|head|body)/i.test(b)) return `HTTP ${code}. Сервис ответил веб-страницей, а не данными: ${code === '400' ? 'адрес запроса неполный' : code === '401' || code === '403' ? `нет доступа (проверьте ключ${sheets ? ' и доступ к таблице' : ''})` : code === '404' ? 'такого адреса нет' : 'проверьте адрес и ключ'}`;
+  if (!ok && j?.error) return `HTTP ${code}. ${String(j.error.message || j.error.status || '').slice(0, 200)}`.trim() + (sheets && (code === '403' || code === '404') ? ' (проверьте, что таблица открыта для почты сервисного аккаунта)' : '');
+  return text;
+}
 export class Connector {
   constructor({ store, pc, engine }) { this.store = store; this.pc = pc; this.engine = engine; }
   agentName(id) { return this.engine.view().agents.find((a) => a.id === id)?.name || 'агент'; }
@@ -146,12 +156,19 @@ export class Connector {
   async test(agentId, service, p, Bad) {
     const c = this.list(agentId).find((x) => x.service === service); if (!c) throw new Bad('Такого подключения у агента нет', 404);
     if (!c.connectionId) throw new Bad(c.status === 'нужен ключ' ? `Сначала положите ключ «${c.key}» в сейф` : 'Подключение не готово', 409);
-    const mail = c.auth === 'smtp', path_ = p?.path ?? c.check ?? '', args = mail ? {} : { method: 'GET', path: path_, ...(p?.query ? { query: p.query } : {}) };
+    // Google Таблицы без пути: у базового адреса нет id таблицы (Google отвечает HTML-страницей), поэтому id берём из ссылки ключа в Сейфе
+    const sheets = c.auth === 'google' && p?.path === undefined && !c.check; let sid = '';
+    if (sheets) {
+      sid = String(this.store.one('select link from keymeta where key=?', c.key || '')?.link || '').match(/\/spreadsheets\/d\/([a-zA-Z0-9_-]{20,})/)?.[1] || '';
+      if (!sid) { const text = 'В Сейфе у ключа нет ссылки на таблицу — проверьте с --path ID_ТАБЛИЦЫ'; c.lastCheck = { at: new Date().toISOString(), ok: false, text }; this.save(agentId, this.list(agentId).map((x) => (x.service === service ? c : x))); return { ok: false, text }; }
+    }
+    const mail = c.auth === 'smtp', path_ = sheets ? sid : p?.path ?? c.check ?? '', args = mail ? {} : { method: 'GET', path: path_, ...(sheets ? { query: { fields: 'properties.title,sheets.properties.title' } } : p?.query ? { query: p.query } : {}) };
     // Paperclip мог ещё не узнать инструмент модуля: обновляем список и пробуем ещё раз
     const once = () => this.pc.testToolCall(c.connectionId, agentId, args, mail ? 'check_mail' : 'request').catch((e) => ({ error: { message: e.message } }));
     let r = await once(); if (/not found/i.test(r?.error?.message || '')) { await this.pc.refreshCatalog(c.connectionId).catch(() => {}); r = await once(); }
-    const text = r?.result?.content ?? r?.error?.message ?? JSON.stringify(r).slice(0, 400);
+    let text = r?.result?.content ?? r?.error?.message ?? JSON.stringify(r).slice(0, 400);
     const ok = !r?.error && (mail ? /^Почта работает/ : /^HTTP 2/).test(String(text));
+    if (!mail) text = tidy(String(text), ok, sheets);
     // метку «работает / проверка не прошла» в карточке ставит только обычная проверка; пробный запрос по другому пути — нет
     if (p?.path === undefined || p.path === (c.check ?? '')) { c.lastCheck = { at: new Date().toISOString(), ok, text: String(text).slice(0, 300) }; this.save(agentId, this.list(agentId).map((x) => (x.service === service ? c : x))); }
     return { decision: r?.decision, ok, text: String(text).slice(0, 4000) };

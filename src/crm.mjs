@@ -22,10 +22,15 @@ const CTRL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u2028\u2029]/g, LINE
 const FIELD = { company: ['Компания', 120, 1], site: ['Сайт', 200, 1], city: ['Город', 80, 1], contacts: ['Контакты', 500, 0], email: ['Почта', 200, 1], source: ['Источник', 200, 1], check: ['Итоги проверки', 8000, 0], analysis: ['Анализ', 8000, 0], subject: ['Тема письма', 200, 1], letter: ['Текст письма', 8000, 0], reply: ['Ответ', 8000, 0] };
 const COLUMN = { check: 'check_text' };
 
+// Сайт для сравнения: без схемы, www. и хвоста — korpus.kz и https://www.korpus.kz/ одна компания.
+// На общей площадке (Instagram, VK, 2ГИС, Яндекс Карты…) компания — это путь: instagram.com/a и instagram.com/b — разные
+const SHARED = /(^|\.)(instagram\.com|vk\.com|vk\.ru|facebook\.com|ok\.ru|t\.me|wa\.me|youtube\.com|tiktok\.com|2gis\.[a-z]+|yandex\.[a-z]+|google\.[a-z]+|avito\.ru|hh\.ru|hh\.kz|taplink\.cc|linktr\.ee|kaspi\.kz|satu\.kz|olx\.kz)$/;
+export const siteKey = (u) => { try { const x = new URL(u), h = x.hostname.replace(/^www\./, '').toLowerCase(); return SHARED.test(h) ? h + x.pathname.replace(/\/+$/, '').toLowerCase() : h; } catch { return String(u || '').toLowerCase(); } };
 export function field(k, v) {
   const [name, max, single] = FIELD[k];
   if (v != null && typeof v === 'object') throw new Bad(`${name}: нужен текст`);
-  const s = String(v ?? '').replace(/\r\n?/g, '\n').replace(single ? LINE : CTRL, single ? ' ' : '').trim();
+  let s = String(v ?? '').replace(/\r\n?/g, '\n').replace(single ? LINE : CTRL, single ? ' ' : '').trim();
+  if (k === 'site' && s && !/^[a-z][a-z0-9+.-]*:\/\//i.test(s)) s = 'https://' + s; // как «+ Лид» на доске: сайт без схемы — https://
   if (s.length > max) throw new Bad(`${name}: не длиннее ${max} знаков`);
   if (k === 'company' && !s) throw new Bad('Заполните: компания');
   if (k === 'site' && s) { let u = null; try { u = new URL(s); } catch { /* не адрес */ } if (!u || !/^https?:$/.test(u.protocol) || /\s/.test(s)) throw new Bad('Сайт: нужен адрес вида https://…'); }
@@ -109,11 +114,13 @@ export class Crm {
   // Кратко для нейросети-строителя: без адреса почты ученика
   brief() {
     const v = this.view();
-    return { agents: v.stages.filter((s) => s.kind === 'agent').map((s) => ({ stage: s.id, title: s.title, agent: s.agent })), mail: { agentId: v.mail.agentId, service: v.mail.service, canRead: v.mail.canRead, canSend: v.mail.canSend, why: v.mail.why }, settings: { agents: v.settings.agents, mail: v.settings.mail }, leads: v.leads.map((l) => ({ id: l.id, tag: l.tag, company: l.company, stage: l.stage, note: l.note })) };
+    return { agents: v.stages.filter((s) => s.kind === 'agent').map((s) => ({ stage: s.id, title: s.title, agent: s.agent })), mail: { agentId: v.mail.agentId, service: v.mail.service, canRead: v.mail.canRead, canSend: v.mail.canSend, why: v.mail.why }, settings: { agents: v.settings.agents, mail: v.settings.mail }, leads: v.leads.map((l) => ({ id: l.id, tag: l.tag, company: l.company, stage: l.stage, note: l.note, by: l.by })) };
   }
   add(b, who = 'человек') {
     const v = {}; for (const k of ['company', 'site', 'city', 'contacts', 'email', 'source']) v[k] = field(k, b?.[k]);
     if (this.store.one('select count(*) n from crm').n >= MAX_LEADS) throw new Bad(`В CRM уже ${MAX_LEADS} карточек: удалите ненужные`, 409);
+    const same = this.store.all('select id, company, site from crm').find((x) => (v.site && siteKey(x.site) === siteKey(v.site)) || x.company.trim().toLowerCase() === v.company.toLowerCase());
+    if (same) throw new Bad(`Эта компания уже на доске: CRM-${same.id} «${same.company}»`, 409); // второй раз тот же промпт — без дублей
     const t = iso(), r = this.store.run('insert into crm(company,site,city,contacts,email,source,stage,at,moved_at,by) values(?,?,?,?,?,?,?,?,?,?)', v.company, v.site, v.city, v.contacts, v.email, v.source, 'new', t, t, who);
     const row = this.row(Number(r.lastInsertRowid)); this.store.log(who, 'CRM: добавлена карточка', this.ref(row)); this.changed(); return this.lead(row);
   }
